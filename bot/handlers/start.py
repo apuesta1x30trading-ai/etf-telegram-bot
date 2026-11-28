@@ -155,6 +155,20 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     self.bot = context.bot
             fake_context = FakeContext()
             await noticias_cmd(fake_update, fake_context)
+
+    elif data == "menu_smartbuy":
+    await query.edit_message_text(
+        "🎯 *Smart Buy - Compra Inteligente*\n\n"
+        "El bot analiza cada 12 horas si hay oportunidades de compra:\n"
+        "• 🟢 Leve: -5% desde máximos\n"
+        "• 🟡 Interesante: -10% desde máximos\n"
+        "• 🟠 Fuerte: -15% desde máximos\n"
+        "• 🔴 Excepcional: -20%+ desde máximos\n\n"
+        "Usa /smartbuy para activar alertas\n"
+        "Usa /estado para ver el estado actual",
+        parse_mode="Markdown",
+        reply_markup=get_back_keyboard()
+    )
     
     elif data.startswith("concepto_"):
         concepto = data.split("_")[1]
