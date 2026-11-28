@@ -1,175 +1,172 @@
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ContextTypes, CommandHandler, CallbackQueryHandler
-from bot.keyboards import get_main_menu_keyboard, get_back_keyboard, get_conceptos_keyboard, get_etf_selection_keyboard
+import yfinance as yf
+import pandas as pd
+import time
+from telegram import Update
+from telegram.ext import ContextTypes, CommandHandler
+from config import ETFS
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    texto = (
-        "👋 *¡Bienvenido al Bot de ETFs!*\n\n"
-        "Monitorizo tus inversiones y te ayudo a aprender sobre ellas.\n\n"
-        "Selecciona una opción del menú:"
-    )
-    
-    await update.message.reply_text(
-        texto, 
-        parse_mode="Markdown",
-        reply_markup=get_main_menu_keyboard()
-    )
+# Almacenamiento en memoria
+subscribed_users = set()
+last_alert_level = {}
 
-async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    texto = (
-        "📖 *Comandos Disponibles:*\n\n"
-        "📊 *ETFs y Precios:*\n"
-        "• /precio - Precios actuales\n"
-        "• /historico <ETF> - Gráfico 1 año\n"
-        "• /noticias <ETF> - Últimas noticias\n\n"
-        "💼 *Cartera:*\n"
-        "• /portfolio - Ver cartera\n"
-        "• /add <ETF> <cantidad> - Añadir\n"
-        "• /clear - Vaciar cartera\n\n"
-        "⚠️ *Alertas:*\n"
-        "• /alerta <ETF> <precio>\n"
-        "• /senales - Señales automáticas\n\n"
-        "🎯 *Smart Buy:*\n"
-        "• /smartbuy - Alertas de compra inteligente\n"
-        "• /estado - Ver estado de oportunidades\n\n"
-        "📚 *Educación:*\n"
-        "• /conceptos - Lista de conceptos\n"
-        "• Escribe cualquier duda y te responderé\n\n"
-        "❓ *Ayuda:*\n"
-        "• /start - Menú principal\n"
-        "• /help - Esta ayuda"
-    )
-    
-    await update.message.reply_text(texto, parse_mode="Markdown")
+THRESHOLDS = {
+    "EUNL": {"leve": -5, "interesante": -10, "fuerte": -15, "excepcional": -20},
+    "H4Z3": {"leve": -8, "interesante": -15, "fuerte": -20, "excepcional": -25}
+}
 
-async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Maneja los clicks en los botones del menú."""
-    query = update.callback_query
-    await query.answer()
+def calculate_rsi(data, period=14):
+    delta = data['Close'].diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=period).mean()
+    rs = gain / loss
+    rsi = 100 - (100 / (1 + rs))
+    return float(rsi.iloc[-1])
+
+def calculate_drawdown(data):
+    current_price = float(data['Close'].iloc[-1])
+    max_price = float(data['High'].max())
+    drawdown = ((current_price - max_price) / max_price) * 100
+    return float(drawdown)
+
+def calculate_ma_deviation(data, period=50):
+    current_price = float(data['Close'].iloc[-1])
+    ma50 = float(data['Close'].rolling(window=period).mean().iloc[-1])
+    deviation = ((current_price - ma50) / ma50) * 100
+    return float(deviation)
+
+def get_opportunity_level(ticker_key, drawdown, rsi):
+    thresholds = THRESHOLDS.get(ticker_key, THRESHOLDS["EUNL"])
     
-    data = query.data
+    if drawdown <= thresholds["excepcional"]:
+        level, emoji = "excepcional", "🔴"
+    elif drawdown <= thresholds["fuerte"]:
+        level, emoji = "fuerte", "🟠"
+    elif drawdown <= thresholds["interesante"]:
+        level, emoji = "interesante", "🟡"
+    elif drawdown <= thresholds["leve"]:
+        level, emoji = "leve", "🟢"
+    else:
+        level, emoji = "normal", "⚪"
     
-    if data == "menu_principal":
-        await start(update, context)
+    if rsi < 25 and level != "excepcional":
+        level, emoji = "excepcional", "🔴"
+    elif rsi < 30 and level not in ["excepcional", "fuerte"]:
+        level, emoji = "fuerte", "🟠"
     
-    elif data == "menu_precio":
-        from bot.handlers.etf import precio_cmd
-        await query.edit_message_text("📊 *Precios Actuales de tus ETFs*", parse_mode="Markdown")
-        await precio_cmd(update, context)
-    
-    elif data == "menu_historico":
-        await query.edit_message_text(
-            "📈 *Gráfico Histórico*\n\nSelecciona un ETF:",
-            parse_mode="Markdown",
-            reply_markup=get_etf_selection_keyboard()
-        )
-    
-    elif data == "menu_portfolio":
-        from bot.handlers.portfolio import portfolio_cmd
-        await query.edit_message_text("💼 *Tu Cartera de Inversión*", parse_mode="Markdown")
-        await portfolio_cmd(update, context)
-    
-    elif data == "menu_alertas":
-        await query.edit_message_text(
-            "⚠️ *Configurar Alerta de Precio*\n\n"
-            "Usa: /alerta <ETF> <precio>\n"
-            "Ejemplo: /alerta EUNL 130",
-            parse_mode="Markdown",
-            reply_markup=get_back_keyboard()
-        )
-    
-    elif data == "menu_senales":
-        await query.edit_message_text(
-            "🔔 *Señales Automáticas de Mercado*\n\n"
-            "El bot analizará H4Z3 y EUNL cada 4 horas.\n"
-            "Te avisará si hay:\n"
-            "• Movimientos bruscos (>2.5%)\n"
-            "• RSI en sobreventa (<30) o sobrecompra (>70)\n\n"
-            "Usa el comando /senales para activarlo o desactivarlo.",
-            parse_mode="Markdown",
-            reply_markup=get_back_keyboard()
-        )
-    
-    elif data == "menu_smartbuy":
-        await query.edit_message_text(
-            "🎯 *Smart Buy - Compra Inteligente*\n\n"
-            "El bot analiza cada 12 horas si hay oportunidades:\n"
+    return level, emoji
+
+def get_etf_data(ticker, max_retries=2):
+    for attempt in range(max_retries):
+        try:
+            data = yf.download(ticker, period="3mo", progress=False, timeout=10)
+            if data is not None and not data.empty:
+                if isinstance(data.columns, pd.MultiIndex):
+                    data.columns = data.columns.get_level_values(0)
+                return data
+            if attempt < max_retries - 1:
+                time.sleep(2)
+        except Exception as e:
+            if attempt < max_retries - 1:
+                time.sleep(2)
+            else:
+                raise e
+    return pd.DataFrame()
+
+async def smartbuy_cmd(update, context):
+    chat_id = update.effective_chat.id
+    if chat_id in subscribed_users:
+        subscribed_users.remove(chat_id)
+        await update.message.reply_text("🔕 *Alertas de compra inteligente DESACTIVADAS.*", parse_mode="Markdown")
+    else:
+        subscribed_users.add(chat_id)
+        await update.message.reply_text(
+            "🔔 *Alertas de compra inteligente ACTIVADAS.*\n\n"
+            "Te avisaré cada 12 horas cuando detecte:\n"
             "• 🟢 Leve: -5% desde máximos\n"
-            "• 🟡 Interesante: -10% desde máximos\n"
-            "• 🟠 Fuerte: -15% desde máximos\n"
-            "• 🔴 Excepcional: -20%+ desde máximos\n\n"
-            "Usa /smartbuy para activar alertas\n"
-            "Usa /estado para ver el estado actual",
-            parse_mode="Markdown",
-            reply_markup=get_back_keyboard()
+            "• 🟡 Interesante: -10%\n"
+            "• 🟠 Fuerte: -15%\n"
+            "• 🔴 Excepcional: -20%+\n\n"
+            "⚠️ _Solo un aviso por nivel hasta que el precio se recupere._",
+            parse_mode="Markdown"
         )
-    
-    elif data == "menu_noticias":
-        await query.edit_message_text(
-            "📰 *Noticias de ETFs*\n\nSelecciona un ETF:",
-            parse_mode="Markdown",
-            reply_markup=get_etf_selection_keyboard()
-        )
-    
-    elif data == "menu_conceptos":
-        await query.edit_message_text(
-            "📚 *Conceptos de Inversión*\n\nSelecciona un concepto:",
-            parse_mode="Markdown",
-            reply_markup=get_conceptos_keyboard()
-        )
-    
-    elif data == "menu_ayuda":
-        await help_cmd(update, context)
-    
-    elif data.startswith("etf_"):
-        etf = data.split("_")[1].upper()
-        keyboard = [
-            [InlineKeyboardButton("📈 Ver Histórico", callback_data=f"action_historico_{etf}")],
-            [InlineKeyboardButton("📰 Ver Noticias", callback_data=f"action_noticias_{etf}")],
-            [InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")],
-        ]
-        await query.edit_message_text(
-            f"Has seleccionado *{etf}*\n\n¿Qué quieres ver?",
-            parse_mode="Markdown",
-            reply_markup=InlineKeyboardMarkup(keyboard)
-        )
-    
-    elif data.startswith("action_"):
-        action = data.split("_")[1]
-        etf = data.split("_")[2]
-        
-        if action == "historico":
-            from bot.handlers.history import historico_cmd
-            await query.edit_message_text(f"📈 Generando gráfico para {etf}...")
-            await _dispatch_with_args(historico_cmd, query, context, [etf])
-        elif action == "noticias":
-            from bot.handlers.news import noticias_cmd
-            await query.edit_message_text(f"📰 Buscando noticias para {etf}...")
-            await _dispatch_with_args(noticias_cmd, query, context, [etf])
-    
-    elif data.startswith("concepto_"):
-        concepto = data.split("_")[1]
-        from bot.handlers.education import CONCEPTS
-        if concepto in CONCEPTS:
-            c = CONCEPTS[concepto]
-            texto = (
-                f"📖 *{c['titulo']}*\n\n"
-                f"{c['definicion']}\n\n"
-                f"💡 *Ejemplo:* {c['ejemplo']}\n\n"
-                f"🎯 *Por qué importa:* {c['relevancia']}"
-            )
-            await query.edit_message_text(texto, parse_mode="Markdown", reply_markup=get_back_keyboard())
-        else:
-            await query.edit_message_text(f"Concepto '{concepto}' no encontrado.", reply_markup=get_back_keyboard())
 
-async def _dispatch_with_args(handler, query, context, args):
-    """Helper para ejecutar handlers que requieren context.args."""
-    class FakeUpdate:
-        def __init__(self):
-            self.message = query.message
-            self.effective_chat = query.message.chat
-    class FakeContext:
-        def __init__(self):
-            self.args = args
-            self.bot = context.bot
-    await handler(FakeUpdate(), FakeContext())
+async def estado_cmd(update, context):
+    await update.message.reply_text("📊 Analizando oportunidades de compra...")
+    mensaje = "📊 *ESTADO DE OPORTUNIDADES*\n\n"
+    
+    for ticker_key, etf_info in ETFS.items():
+        ticker = etf_info["ticker_yf"]
+        try:
+            data = get_etf_data(ticker)
+            if data.empty:
+                mensaje += f"⚠️ *{ticker_key}*: Sin datos disponibles\n\n"
+                continue
+            
+            current_price = float(data['Close'].iloc[-1])
+            drawdown = calculate_drawdown(data)
+            rsi = calculate_rsi(data)
+            ma_dev = calculate_ma_deviation(data)
+            level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
+            
+            descs = {
+                "normal": "Zona normal. Sigue tu DCA habitual.",
+                "leve": "Corrección leve. Mantén tu plan.",
+                "interesante": "El mercado está 'de oferta'. Considera un extra.",
+                "fuerte": "Sobreventa clara. Buen momento para reforzar.",
+                "excepcional": "¡Oportunidad excepcional! Pánico en el mercado."
+            }
+            
+            mensaje += f"{emoji} *{ticker_key}*: {drawdown:.1f}% desde máximos | RSI {rsi:.0f}\n"
+            mensaje += f"   Precio: {current_price:.2f} EUR | vs MA50: {ma_dev:.1f}%\n"
+            mensaje += f"   _{descs.get(level, '')}_\n\n"
+            time.sleep(1)
+        except Exception as e:
+            mensaje += f"❌ *{ticker_key}*: Error - {str(e)}\n\n"
+    
+    await update.message.reply_text(mensaje, parse_mode="Markdown")
+
+async def check_smart_buy_signals(context):
+    if not subscribed_users:
+        return
+    
+    for ticker_key, etf_info in ETFS.items():
+        ticker = etf_info["ticker_yf"]
+        nombre = etf_info["nombre"]
+        try:
+            data = get_etf_data(ticker)
+            if data.empty:
+                continue
+            
+            current_price = float(data['Close'].iloc[-1])
+            drawdown = calculate_drawdown(data)
+            rsi = calculate_rsi(data)
+            level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
+            
+            if level == "normal":
+                continue
+            
+            for chat_id in list(subscribed_users):
+                if chat_id not in last_alert_level:
+                    last_alert_level[chat_id] = {}
+                
+                last_level = last_alert_level[chat_id].get(ticker_key, "normal")
+                level_order = ["normal", "leve", "interesante", "fuerte", "excepcional"]
+                
+                if level_order.index(level) >= level_order.index(last_level):
+                    mensaje = (
+                        f"{emoji} *OPORTUNIDAD DE COMPRA: {ticker_key}*\n"
+                        f"_{nombre}_\n\n"
+                        f"💰 Precio actual: {current_price:.2f} EUR\n"
+                        f"📉 Caída desde máximos: {drawdown:.1f}%\n"
+                        f"📊 RSI: {rsi:.0f}\n\n"
+                        f"🎯 Nivel: *{level.upper()}*\n\n"
+                        "⚠️ _Análisis técnico, no consejo financiero._"
+                    )
+                    try:
+                        await context.bot.send_message(chat_id=chat_id, text=mensaje, parse_mode="Markdown")
+                        last_alert_level[chat_id][ticker_key] = level
+                    except Exception:
+                        pass
+            time.sleep(1)
+        except Exception:
+            pass
