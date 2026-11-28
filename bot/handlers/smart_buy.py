@@ -1,5 +1,7 @@
 import yfinance as yf
 import pandas as pd
+import requests
+import os
 import time
 from telegram import Update
 from telegram.ext import ContextTypes, CommandHandler
@@ -13,6 +15,8 @@ THRESHOLDS = {
     "EUNL": {"leve": -5, "interesante": -10, "fuerte": -15, "excepcional": -20},
     "H4Z3": {"leve": -8, "interesante": -15, "fuerte": -20, "excepcional": -25}
 }
+
+EODHD_API_KEY = os.getenv("EODHD_API_KEY", "")
 
 def calculate_rsi(data, period=14):
     delta = data['Close'].diff()
@@ -55,22 +59,81 @@ def get_opportunity_level(ticker_key, drawdown, rsi):
     
     return level, emoji
 
-def get_etf_data(ticker, max_retries=2):
+def get_etf_data_yfinance(ticker, max_retries=3):
+    """Intenta obtener datos de Yahoo Finance con múltiples reintentos."""
     for attempt in range(max_retries):
         try:
-            data = yf.download(ticker, period="3mo", progress=False, timeout=10)
+            # Método 1: yf.download()
+            data = yf.download(ticker, period="3mo", progress=False, timeout=15)
             if data is not None and not data.empty:
                 if isinstance(data.columns, pd.MultiIndex):
                     data.columns = data.columns.get_level_values(0)
-                return data
+                return data, "yfinance"
+            
+            # Método 2: Ticker().history()
+            if attempt == 0:
+                t = yf.Ticker(ticker)
+                data2 = t.history(period="3mo")
+                if data2 is not None and not data2.empty:
+                    return data2, "yfinance_ticker"
+            
             if attempt < max_retries - 1:
-                time.sleep(2)
+                time.sleep(3)
         except Exception as e:
             if attempt < max_retries - 1:
-                time.sleep(2)
+                time.sleep(3)
             else:
                 raise e
-    return pd.DataFrame()
+    return None, None
+
+def get_etf_data_eodhd(ticker):
+    """Fallback: obtener datos de EOD Historical Data."""
+    if not EODHD_API_KEY:
+        return None
+    
+    try:
+        # Probar diferentes formatos
+        symbols_to_try = [f"{ticker}.XETRA", f"{ticker}.L", ticker]
+        
+        for symbol in symbols_to_try:
+            url = f"https://eodhd.com/api/eod/{symbol}"
+            params = {
+                "api_token": EODHD_API_KEY,
+                "period": "d",
+                "fmt": "json"
+            }
+            
+            response = requests.get(url, params=params, timeout=15)
+            
+            if response.status_code == 200:
+                data = response.json()
+                if isinstance(data, list) and len(data) > 0:
+                    # Convertir a DataFrame
+                    df = pd.DataFrame(data)
+                    df['date'] = pd.to_datetime(df['date'])
+                    df.set_index('date', inplace=True)
+                    df = df.rename(columns={'close': 'Close', 'high': 'High', 'low': 'Low', 'open': 'Open'})
+                    return df, "eodhd"
+    except Exception:
+        pass
+    
+    return None, None
+
+def get_etf_data(ticker):
+    """Obtiene datos intentando primero yfinance, luego EODHD."""
+    # Intentar yfinance
+    data, source = get_etf_data_yfinance(ticker)
+    if data is not None and not data.empty:
+        return data, source
+    
+    # Fallback a EODHD
+    # Limpiar ticker para EODHD
+    clean_ticker = ticker.replace(".DE", "").replace(".L", "")
+    data, source = get_etf_data_eodhd(clean_ticker)
+    if data is not None and not data.empty:
+        return data, source
+    
+    return None, None
 
 async def smartbuy_cmd(update, context):
     chat_id = update.effective_chat.id
@@ -97,9 +160,11 @@ async def estado_cmd(update, context):
     for ticker_key, etf_info in ETFS.items():
         ticker = etf_info["ticker_yf"]
         try:
-            data = get_etf_data(ticker)
-            if data.empty:
-                mensaje += f"⚠️ *{ticker_key}*: Sin datos disponibles\n\n"
+            data, source = get_etf_data(ticker)
+            
+            if data is None or data.empty:
+                mensaje += f"❌ *{ticker_key}*: Sin datos\n"
+                mensaje += f"   _Ni Yahoo Finance ni EODHD pudieron obtener datos._\n\n"
                 continue
             
             current_price = float(data['Close'].iloc[-1])
@@ -116,12 +181,15 @@ async def estado_cmd(update, context):
                 "excepcional": "¡Oportunidad excepcional! Pánico en el mercado."
             }
             
-            mensaje += f"{emoji} *{ticker_key}*: {drawdown:.1f}% desde máximos | RSI {rsi:.0f}\n"
+            fuente = f"(fuente: {source})"
+            mensaje += f"{emoji} *{ticker_key}* {fuente}\n"
+            mensaje += f"   {drawdown:.1f}% desde máximos | RSI {rsi:.0f}\n"
             mensaje += f"   Precio: {current_price:.2f} EUR | vs MA50: {ma_dev:.1f}%\n"
             mensaje += f"   _{descs.get(level, '')}_\n\n"
             time.sleep(1)
         except Exception as e:
-            mensaje += f"❌ *{ticker_key}*: Error - {str(e)}\n\n"
+            mensaje += f"❌ *{ticker_key}*: Error\n"
+            mensaje += f"   _{str(e)}_\n\n"
     
     await update.message.reply_text(mensaje, parse_mode="Markdown")
 
@@ -133,8 +201,8 @@ async def check_smart_buy_signals(context):
         ticker = etf_info["ticker_yf"]
         nombre = etf_info["nombre"]
         try:
-            data = get_etf_data(ticker)
-            if data.empty:
+            data, source = get_etf_data(ticker)
+            if data is None or data.empty:
                 continue
             
             current_price = float(data['Close'].iloc[-1])
@@ -158,7 +226,8 @@ async def check_smart_buy_signals(context):
                         f"_{nombre}_\n\n"
                         f"💰 Precio actual: {current_price:.2f} EUR\n"
                         f"📉 Caída desde máximos: {drawdown:.1f}%\n"
-                        f"📊 RSI: {rsi:.0f}\n\n"
+                        f"📊 RSI: {rsi:.0f}\n"
+                        f"📡 Fuente: {source}\n\n"
                         f"🎯 Nivel: *{level.upper()}*\n\n"
                         "⚠️ _Análisis técnico, no consejo financiero._"
                     )
