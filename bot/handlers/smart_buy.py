@@ -1,23 +1,24 @@
 import yfinance as yf
 import pandas as pd
+import time
 from telegram import Update
 from telegram.ext import ContextTypes, CommandHandler
 from config import ETFS
 
-# Almacenamiento en memoria de usuarios suscritos y estado de alertas
+# Almacenamiento en memoria
 subscribed_users = set()
-last_alert_level = {}  # {chat_id: {ticker_key: level}}
+last_alert_level = {}
 
 # Umbrales de drawdown desde máximos de 3 meses
 THRESHOLDS = {
     "EUNL": {
-        "leve": -5,      # -5% desde máximos
+        "leve": -5,
         "interesante": -10,
         "fuerte": -15,
         "excepcional": -20
     },
     "H4Z3": {
-        "leve": -8,      # Emergentes son más volátiles
+        "leve": -8,
         "interesante": -15,
         "fuerte": -20,
         "excepcional": -25
@@ -35,23 +36,22 @@ def calculate_rsi(data: pd.DataFrame, period: int = 14) -> float:
 
 def calculate_drawdown(data: pd.DataFrame) -> float:
     """Calcula el drawdown desde el máximo de los últimos 3 meses."""
-    current_price = data['Close'].iloc[-1]
-    max_price = data['High'].max()
+    current_price = float(data['Close'].iloc[-1])
+    max_price = float(data['High'].max())
     drawdown = ((current_price - max_price) / max_price) * 100
     return float(drawdown)
 
 def calculate_ma_deviation(data: pd.DataFrame, period: int = 50) -> float:
-    """Calcula la desviación del precio actual respecto a la media móvil de 50 días."""
-    current_price = data['Close'].iloc[-1]
-    ma50 = data['Close'].rolling(window=period).mean().iloc[-1]
+    """Calcula la desviación del precio actual respecto a la MA50."""
+    current_price = float(data['Close'].iloc[-1])
+    ma50 = float(data['Close'].rolling(window=period).mean().iloc[-1])
     deviation = ((current_price - ma50) / ma50) * 100
     return float(deviation)
 
 def get_opportunity_level(ticker_key: str, drawdown: float, rsi: float) -> tuple:
-    """Determina el nivel de oportunidad basado en drawdown y RSI."""
+    """Determina el nivel de oportunidad."""
     thresholds = THRESHOLDS.get(ticker_key, THRESHOLDS["EUNL"])
     
-    # Nivel por drawdown
     if drawdown <= thresholds["excepcional"]:
         level = "excepcional"
         emoji = "🔴"
@@ -68,8 +68,8 @@ def get_opportunity_level(ticker_key: str, drawdown: float, rsi: float) -> tuple
         level = "normal"
         emoji = "⚪"
     
-    # Ajustar por RSI (si está en sobreventa, subir un nivel)
-    if rsi < 25 and level != "excepcional":
+    # Ajustar por RSI
+    if rsi < 25 and level not in ["excepcional"]:
         level = "excepcional"
         emoji = "🔴"
     elif rsi < 30 and level not in ["excepcional", "fuerte"]:
@@ -77,6 +77,31 @@ def get_opportunity_level(ticker_key: str, drawdown: float, rsi: float) -> tuple
         emoji = "🟠"
     
     return level, emoji
+
+def get_etf_data(ticker: str, max_retries: int = 2) -> pd.DataFrame:
+    """Obtiene datos históricos con reintentos y usando download() que es más estable."""
+    for attempt in range(max_retries):
+        try:
+            # yf.download es más estable que Ticker().history()
+            data = yf.download(ticker, period="3mo", progress=False, timeout=10)
+            
+            if data is not None and not data.empty:
+                # Normalizar columnas (a veces vienen como MultiIndex)
+                if isinstance(data.columns, pd.MultiIndex):
+                    data.columns = data.columns.get_level_values(0)
+                return data
+            
+            # Si está vacío, esperar y reintentar
+            if attempt < max_retries - 1:
+                time.sleep(2)
+                
+        except Exception as e:
+            if attempt < max_retries - 1:
+                time.sleep(2)
+            else:
+                raise e
+    
+    return pd.DataFrame()
 
 async def smartbuy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Activa o desactiva las alertas de compra inteligente."""
@@ -93,17 +118,17 @@ async def smartbuy_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         subscribed_users.add(chat_id)
         await update.message.reply_text(
             "🔔 *Alertas de compra inteligente ACTIVADAS.*\n\n"
-            "Te avisaré cuando detecte:\n"
+            "Te avisaré cada 12 horas cuando detecte:\n"
             "• 🟢 Leve: -5% desde máximos\n"
             "• 🟡 Interesante: -10% desde máximos\n"
             "• 🟠 Fuerte: -15% desde máximos\n"
             "• 🔴 Excepcional: -20%+ desde máximos\n\n"
-            "⚠️ _Recibirás un aviso por nivel hasta que el precio se recupere._",
+            "⚠️ _Solo un aviso por nivel hasta que el precio se recupere._",
             parse_mode="Markdown"
         )
 
 async def estado_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Muestra el estado actual de oportunidades sin esperar alertas."""
+    """Muestra el estado actual de oportunidades."""
     await update.message.reply_text("📊 Analizando oportunidades de compra...")
     
     mensaje = "📊 *ESTADO DE OPORTUNIDADES*\n\n"
@@ -113,9 +138,11 @@ async def estado_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         nombre = etf_info["nombre"]
         
         try:
-            data = yf.Ticker(ticker).history(period="3mo")
+            data = get_etf_data(ticker)
+            
             if data.empty:
-                mensaje += f"⚠️ {ticker_key}: Sin datos\n\n"
+                mensaje += f"⚠️ *{ticker_key}*: Sin datos disponibles\n"
+                mensaje += f"   _Posible rate limit de Yahoo Finance. Intenta en unos minutos._\n\n"
                 continue
             
             current_price = float(data['Close'].iloc[-1])
@@ -125,12 +152,28 @@ async def estado_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
             level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
             
+            # Texto descriptivo del nivel
+            if level == "normal":
+                desc = "Zona normal. Sigue tu DCA habitual."
+            elif level == "leve":
+                desc = "Corrección leve. Mantén tu plan."
+            elif level == "interesante":
+                desc = "El mercado está 'de oferta'. Considera un extra."
+            elif level == "fuerte":
+                desc = "Sobreventa clara. Buen momento para reforzar."
+            else:
+                desc = "¡Oportunidad excepcional! Pánico en el mercado."
+            
             mensaje += f"{emoji} *{ticker_key}*: {drawdown:.1f}% desde máximos | RSI {rsi:.0f}\n"
-            mensaje += f"   Precio: {current_price:.2f} EUR\n"
-            mensaje += f"   vs MA50: {ma_dev:.1f}%\n\n"
+            mensaje += f"   Precio: {current_price:.2f} EUR | vs MA50: {ma_dev:.1f}%\n"
+            mensaje += f"   _{desc}_\n\n"
+            
+            # Pequeño delay para evitar rate limiting
+            time.sleep(1)
             
         except Exception as e:
-            mensaje += f"❌ {ticker_key}: Error - {str(e)}\n\n"
+            mensaje += f"❌ *{ticker_key}*: Error\n"
+            mensaje += f"   _{str(e)}_\n\n"
     
     await update.message.reply_text(mensaje, parse_mode="Markdown")
 
@@ -144,7 +187,7 @@ async def check_smart_buy_signals(context: ContextTypes.DEFAULT_TYPE):
         nombre = etf_info["nombre"]
         
         try:
-            data = yf.Ticker(ticker).history(period="3mo")
+            data = get_etf_data(ticker)
             if data.empty:
                 continue
             
@@ -154,18 +197,15 @@ async def check_smart_buy_signals(context: ContextTypes.DEFAULT_TYPE):
             
             level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
             
-            # Solo enviar si el nivel es al menos "leve"
             if level == "normal":
                 continue
             
-            # Enviar solo si el nivel ha cambiado (evitar spam)
             for chat_id in list(subscribed_users):
                 if chat_id not in last_alert_level:
                     last_alert_level[chat_id] = {}
                 
                 last_level = last_alert_level[chat_id].get(ticker_key, "normal")
                 
-                # Enviar si el nivel es igual o peor que el último
                 level_order = ["normal", "leve", "interesante", "fuerte", "excepcional"]
                 if level_order.index(level) >= level_order.index(last_level):
                     mensaje = (
@@ -175,7 +215,7 @@ async def check_smart_buy_signals(context: ContextTypes.DEFAULT_TYPE):
                         f"📉 Caída desde máximos: {drawdown:.1f}%\n"
                         f"📊 RSI: {rsi:.0f}\n\n"
                         f"🎯 Nivel: *{level.upper()}*\n\n"
-                        "⚠️ _Recuerda: Esto es análisis técnico, no consejo financiero._"
+                        "⚠️ _Análisis técnico, no consejo financiero._"
                     )
                     
                     try:
@@ -183,5 +223,8 @@ async def check_smart_buy_signals(context: ContextTypes.DEFAULT_TYPE):
                         last_alert_level[chat_id][ticker_key] = level
                     except Exception:
                         pass
+            
+            time.sleep(1)
+            
         except Exception:
             pass
