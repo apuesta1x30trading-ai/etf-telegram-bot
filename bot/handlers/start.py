@@ -1,193 +1,220 @@
-from telegram import Update
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, CommandHandler, CallbackQueryHandler
-from bot.keyboards import get_main_menu_keyboard
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        [
+            InlineKeyboardButton("📊 Precios", callback_data="menu_precio"),
+            InlineKeyboardButton("📈 Histórico", callback_data="menu_historico"),
+        ],
+        [
+            InlineKeyboardButton("💼 Cartera", callback_data="menu_portfolio"),
+            InlineKeyboardButton("🎯 Smart Buy", callback_data="menu_smartbuy"),
+        ],
+        [
+            InlineKeyboardButton("🔔 Señales", callback_data="menu_senales"),
+            InlineKeyboardButton("📰 Noticias", callback_data="menu_noticias"),
+        ],
+        [
+            InlineKeyboardButton("📚 Conceptos", callback_data="menu_conceptos"),
+            InlineKeyboardButton("❓ Ayuda", callback_data="menu_ayuda"),
+        ],
+    ]
+    
     texto = (
         "👋 *¡Bienvenido al Bot de ETFs!*\n\n"
-        "Monitorizo tus inversiones y te ayudo a aprender sobre ellas.\n\n"
-        "Selecciona una opción del menú:"
+        "Monitorizo tus inversiones y te ayudo a aprender.\n\n"
+        "Selecciona una opción:"
     )
     
     await update.message.reply_text(
-        texto, 
+        texto,
         parse_mode="Markdown",
-        reply_markup=get_main_menu_keyboard()
+        reply_markup=InlineKeyboardMarkup(keyboard)
     )
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     texto = (
         "📖 *Comandos Disponibles:*\n\n"
-        " *ETFs y Precios:*\n"
+        "📊 *ETFs:*\n"
         "• /precio - Precios actuales\n"
         "• /historico <ETF> - Gráfico 1 año\n"
         "• /noticias <ETF> - Últimas noticias\n\n"
         "💼 *Cartera:*\n"
         "• /portfolio - Ver cartera\n"
-        "• /add <ETF> <cantidad> - Añadir\n"
+        "• /add <ETF> <cantidad>\n"
         "• /clear - Vaciar cartera\n\n"
         "⚠️ *Alertas:*\n"
-        "• /alerta <ETF> <precio>\n\n"
+        "• /alerta <ETF> <precio>\n"
+        "• /senales - Señales automáticas\n\n"
+        "🎯 *Smart Buy:*\n"
+        "• /smartbuy - Alertas de compra\n"
+        "• /estado - Ver oportunidades\n\n"
         "📚 *Educación:*\n"
-        "• /conceptos - Lista de conceptos\n"
-        "• Escribe cualquier duda y te responderé\n\n"
+        "• /conceptos - Lista de conceptos\n\n"
         "❓ *Ayuda:*\n"
         "• /start - Menú principal\n"
         "• /help - Esta ayuda"
     )
-    
     await update.message.reply_text(texto, parse_mode="Markdown")
 
 async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Maneja los clicks en los botones del menú."""
     query = update.callback_query
     await query.answer()
-    
     data = query.data
     
     if data == "menu_principal":
         await start(update, context)
+        return
     
-    elif data == "menu_precio":
-        await query.edit_message_text(
-            "📊 *Precios Actuales de tus ETFs*\n\n"
-            "Usa el comando /precio para ver los precios actualizados.",
-            parse_mode="Markdown"
-        )
-        # Ejecutar el comando precio automáticamente
+    if data == "menu_precio":
         from bot.handlers.etf import precio_cmd
+        await query.edit_message_text("📊 *Precios Actuales*", parse_mode="Markdown")
         await precio_cmd(update, context)
+        return
     
-    elif data == "menu_historico":
-        await query.edit_message_text(
-            "📈 *Gráfico Histórico*\n\n"
-            "Selecciona un ETF:",
-            parse_mode="Markdown",
-            reply_markup=get_etf_selection_keyboard()
-        )
-    
-    elif data == "menu_portfolio":
-        await query.edit_message_text(
-            "💼 *Tu Cartera de Inversión*\n\n"
-            "Usa /portfolio para ver tu cartera o /add para añadir.",
-            parse_mode="Markdown"
-        )
-        from bot.handlers.portfolio import portfolio_cmd
-        await portfolio_cmd(update, context)
-    
-    elif data == "menu_alertas":
-        await query.edit_message_text(
-            "⚠️ *Configurar Alerta de Precio*\n\n"
-            "Usa: /alerta <ETF> <precio>\n"
-            "Ejemplo: /alerta EUNL 130",
-            parse_mode="Markdown"
-        )
-    
-    elif data == "menu_noticias":
-        await query.edit_message_text(
-            " *Noticias de ETFs*\n\n"
-            "Selecciona un ETF:",
-            parse_mode="Markdown",
-            reply_markup=get_etf_selection_keyboard()
-        )
-    
-    elif data == "menu_conceptos":
-        await query.edit_message_text(
-            "📚 *Conceptos de Inversión*\n\n"
-            "Selecciona un concepto:",
-            parse_mode="Markdown",
-            reply_markup=get_conceptos_keyboard()
-        )
-    
-    elif data == "menu_ayuda":
-        await help_cmd(update, context)
-    
-    elif data.startswith("etf_"):
-        etf = data.split("_")[1].upper()
-        # Determinar si venía de histórico o noticias
-        # Por simplicidad, mostramos ambas opciones
+    if data == "menu_historico":
         keyboard = [
-            [
-                InlineKeyboardButton("📈 Ver Histórico", callback_data=f"action_historico_{etf}"),
-            ],
-            [
-                InlineKeyboardButton("📰 Ver Noticias", callback_data=f"action_noticias_{etf}"),
-            ],
-            [
-                InlineKeyboardButton(" Volver", callback_data="menu_principal"),
-            ],
+            [InlineKeyboardButton("H4Z3", callback_data="etf_h4z3"),
+             InlineKeyboardButton("EUNL", callback_data="etf_eunl")],
+            [InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")],
         ]
-        from telegram import InlineKeyboardMarkup
+        await query.edit_message_text(
+            "📈 *Gráfico Histórico*\n\nSelecciona un ETF:",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return
+    
+    if data == "menu_portfolio":
+        from bot.handlers.portfolio import portfolio_cmd
+        await query.edit_message_text("💼 *Tu Cartera*", parse_mode="Markdown")
+        await portfolio_cmd(update, context)
+        return
+    
+    if data == "menu_smartbuy":
+        texto = (
+            "🎯 *Smart Buy - Compra Inteligente*\n\n"
+            "Analiza cada 12 horas oportunidades:\n"
+            "• 🟢 Leve: -5% desde máximos\n"
+            "• 🟡 Interesante: -10%\n"
+            "• 🟠 Fuerte: -15%\n"
+            "• 🔴 Excepcional: -20%+\n\n"
+            "Usa /smartbuy para activar\n"
+            "Usa /estado para ver ahora"
+        )
+        keyboard = [[InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")]]
+        await query.edit_message_text(
+            texto,
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return
+    
+    if data == "menu_senales":
+        texto = (
+            "🔔 *Señales Automáticas*\n\n"
+            "Analiza cada 4 horas:\n"
+            "• Movimientos >2.5%\n"
+            "• RSI sobreventa/sobrecompra\n\n"
+            "Usa /senales para activar"
+        )
+        keyboard = [[InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")]]
+        await query.edit_message_text(
+            texto,
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return
+    
+    if data == "menu_noticias":
+        keyboard = [
+            [InlineKeyboardButton("H4Z3", callback_data="etf_h4z3"),
+             InlineKeyboardButton("EUNL", callback_data="etf_eunl")],
+            [InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")],
+        ]
+        await query.edit_message_text(
+            "📰 *Noticias*\n\nSelecciona un ETF:",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return
+    
+    if data == "menu_conceptos":
+        keyboard = [
+            [InlineKeyboardButton("TER", callback_data="concepto_ter"),
+             InlineKeyboardButton("NAV", callback_data="concepto_nav")],
+            [InlineKeyboardButton("ETF", callback_data="concepto_etf"),
+             InlineKeyboardButton("Acumulación", callback_data="concepto_acumulacion")],
+            [InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")],
+        ]
+        await query.edit_message_text(
+            "📚 *Conceptos*\n\nSelecciona uno:",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return
+    
+    if data == "menu_ayuda":
+        await help_cmd(update, context)
+        return
+    
+    if data.startswith("etf_"):
+        etf = data.split("_")[1].upper()
+        keyboard = [
+            [InlineKeyboardButton("📈 Histórico", callback_data=f"action_historico_{etf}")],
+            [InlineKeyboardButton("📰 Noticias", callback_data=f"action_noticias_{etf}")],
+            [InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")],
+        ]
         await query.edit_message_text(
             f"Has seleccionado *{etf}*\n\n¿Qué quieres ver?",
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup(keyboard)
         )
+        return
     
-    elif data.startswith("action_"):
-        action, etf = data.split("_")[1], data.split("_")[2]
+    if data.startswith("action_"):
+        parts = data.split("_")
+        action = parts[1]
+        etf = parts[2]
+        
         if action == "historico":
             from bot.handlers.history import historico_cmd
             await query.edit_message_text(f"📈 Generando gráfico para {etf}...")
-            # Crear un update falso para pasar al handler
-            class FakeUpdate:
-                def __init__(self):
-                    self.message = query.message
-                    self.effective_chat = query.message.chat
-            fake_update = FakeUpdate()
-            class FakeContext:
-                def __init__(self):
-                    self.args = [etf]
-                    self.bot = context.bot
-            fake_context = FakeContext()
-            await historico_cmd(fake_update, fake_context)
+            await _run_handler(historico_cmd, query, context, [etf])
         elif action == "noticias":
             from bot.handlers.news import noticias_cmd
             await query.edit_message_text(f"📰 Buscando noticias para {etf}...")
-            class FakeUpdate:
-                def __init__(self):
-                    self.message = query.message
-                    self.effective_chat = query.message.chat
-            fake_update = FakeUpdate()
-            class FakeContext:
-                def __init__(self):
-                    self.args = [etf]
-                    self.bot = context.bot
-            fake_context = FakeContext()
-            await noticias_cmd(fake_update, fake_context)
-
-    elif data == "menu_smartbuy":
-    await query.edit_message_text(
-        "🎯 *Smart Buy - Compra Inteligente*\n\n"
-        "El bot analiza cada 12 horas si hay oportunidades de compra:\n"
-        "• 🟢 Leve: -5% desde máximos\n"
-        "• 🟡 Interesante: -10% desde máximos\n"
-        "• 🟠 Fuerte: -15% desde máximos\n"
-        "• 🔴 Excepcional: -20%+ desde máximos\n\n"
-        "Usa /smartbuy para activar alertas\n"
-        "Usa /estado para ver el estado actual",
-        parse_mode="Markdown",
-        reply_markup=get_back_keyboard()
-    )
+            await _run_handler(noticias_cmd, query, context, [etf])
+        return
     
-    elif data.startswith("concepto_"):
+    if data.startswith("concepto_"):
         concepto = data.split("_")[1]
-        from bot.handlers.education import get_concept_handlers
-        # Buscar el handler del concepto
-        for handler in get_concept_handlers():
-            if handler.command and concepto in handler.command:
-                class FakeUpdate:
-                    def __init__(self):
-                        self.message = query.message
-                        self.effective_chat = query.message.chat
-                fake_update = FakeUpdate()
-                class FakeContext:
-                    def __init__(self):
-                        self.args = [concepto]
-                        self.bot = context.bot
-                fake_context = FakeContext()
-                await handler.callback(fake_update, fake_context)
-                break
+        from bot.handlers.education import CONCEPTS
+        if concepto in CONCEPTS:
+            c = CONCEPTS[concepto]
+            texto = (
+                f"📖 *{c['titulo']}*\n\n"
+                f"{c['definicion']}\n\n"
+                f"💡 *Ejemplo:* {c['ejemplo']}\n\n"
+                f"🎯 *Por qué importa:* {c['relevancia']}"
+            )
+        else:
+            texto = f"Concepto '{concepto}' no encontrado."
+        keyboard = [[InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")]]
+        await query.edit_message_text(
+            texto,
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return
 
-# Importar InlineKeyboardButton aquí para el callback
-from telegram import InlineKeyboardButton
+async def _run_handler(handler, query, context, args):
+    class FakeUpdate:
+        message = query.message
+        effective_chat = query.message.chat
+    class FakeContext:
+        def __init__(self, bot):
+            self.args = args
+            self.bot = bot
+    await handler(FakeUpdate(), FakeContext(context.bot))
