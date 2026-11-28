@@ -12,6 +12,7 @@ from bot.handlers.history import historico_cmd
 from bot.handlers.portfolio import portfolio_cmd, add_asset, clear_portfolio
 from bot.handlers.news import noticias_cmd
 from bot.handlers.signals import toggle_signals, check_market_signals  # <-- NUEVA IMPORTACIÓN
+from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, check_smart_buy_signals
 
 app = FastAPI()
 
@@ -31,6 +32,8 @@ application.add_handler(CommandHandler("add", add_asset))
 application.add_handler(CommandHandler("clear", clear_portfolio))
 application.add_handler(CommandHandler("noticias", noticias_cmd))
 application.add_handler(CommandHandler("senales", toggle_signals))  # <-- NUEVO COMANDO
+application.add_handler(CommandHandler("smartbuy", smartbuy_cmd))
+application.add_handler(CommandHandler("estado", estado_cmd))
 
 # Handler para los botones del menú inline
 application.add_handler(CallbackQueryHandler(menu_callback))
@@ -60,13 +63,16 @@ async def startup():
     await application.initialize()
     await application.bot.set_webhook(webhook_url)
     
-    # Programar el chequeo de alertas de precio cada 15 minutos (900 segundos)
+    # Alertas de precio cada 15 min
     application.job_queue.run_repeating(check_alerts, interval=900, first=60)
     
-    # Programar chequeo de señales de mercado cada 4 horas (14400 segundos)
+    # Señales de mercado (RSI / Movimientos) cada 4 horas
     application.job_queue.run_repeating(check_market_signals, interval=14400, first=300)
     
-    print("✅ Bot inicializado, webhook, alertas y señales automáticas programadas.")
+    # Smart Buy: oportunidades de compra cada 12 horas
+    application.job_queue.run_repeating(check_smart_buy_signals, interval=43200, first=600)
+    
+    print("✅ Bot inicializado: alertas, señales y smart buy programados.")
 
 if __name__ == "__main__":
     import uvicorn
