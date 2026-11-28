@@ -9,13 +9,14 @@ def get_main_menu_keyboard():
         ],
         [
             InlineKeyboardButton("💼 Mi Cartera", callback_data="menu_portfolio"),
-            InlineKeyboardButton("️ Alertas", callback_data="menu_alertas"),
+            InlineKeyboardButton("🔔 Señales Auto", callback_data="menu_senales"),
         ],
         [
+            InlineKeyboardButton("🎯 Smart Buy", callback_data="menu_smartbuy"),
             InlineKeyboardButton("📰 Noticias", callback_data="menu_noticias"),
-            InlineKeyboardButton(" Conceptos", callback_data="menu_conceptos"),
         ],
         [
+            InlineKeyboardButton("📚 Conceptos", callback_data="menu_conceptos"),
             InlineKeyboardButton("❓ Ayuda", callback_data="menu_ayuda"),
         ],
     ]
