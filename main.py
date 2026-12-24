@@ -1,4 +1,5 @@
 import os
+from datetime import time
 from fastapi import FastAPI, Request
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, JobQueue, CallbackQueryHandler
@@ -7,10 +8,10 @@ from config import TELEGRAM_TOKEN
 
 app = FastAPI()
 
-# Construir la aplicación
+# Construir la aplicación con JobQueue habilitado
 application = Application.builder().token(TELEGRAM_TOKEN).job_queue(JobQueue()).build()
 
-# Importar y registrar handlers (lazy imports dentro de funciones si es necesario)
+# Importar handlers
 from bot.handlers.start import start, help_cmd, menu_callback
 from bot.handlers.education import concepto_cmd, education_chat, get_concept_handlers
 from bot.handlers.etf import precio_cmd
@@ -20,8 +21,9 @@ from bot.handlers.portfolio import portfolio_cmd, add_asset, clear_portfolio
 from bot.handlers.news import noticias_cmd
 from bot.handlers.signals import toggle_signals, check_market_signals
 from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, check_smart_buy_signals
+from bot.handlers.daily_summary import send_daily_summary, daily_summary_cmd
 
-# Registrar handlers
+# Registrar handlers de comandos
 application.add_handler(CommandHandler("start", start))
 application.add_handler(CommandHandler("help", help_cmd))
 application.add_handler(CommandHandler("concepto", concepto_cmd))
@@ -36,12 +38,18 @@ application.add_handler(CommandHandler("noticias", noticias_cmd))
 application.add_handler(CommandHandler("senales", toggle_signals))
 application.add_handler(CommandHandler("smartbuy", smartbuy_cmd))
 application.add_handler(CommandHandler("estado", estado_cmd))
+application.add_handler(CommandHandler("resumen", daily_summary_cmd))
+
+# Handler para los botones del menú inline
 application.add_handler(CallbackQueryHandler(menu_callback))
 
+# Handlers dinámicos de conceptos
 for handler in get_concept_handlers():
     application.add_handler(handler)
 
+# Handler para chat libre (asistente educativo con IA)
 application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, education_chat))
+
 
 @app.post("/webhook")
 async def webhook(request: Request):
@@ -49,39 +57,52 @@ async def webhook(request: Request):
     await application.process_update(update)
     return {"status": "ok"}
 
+
 @app.get("/")
 @app.head("/")
 async def health():
     return {"status": "ok", "message": "ETF Bot is running"}
 
+
 @app.on_event("startup")
 async def startup():
     print("🚀 Iniciando bot...")
-    
-    # Inicializar aplicación (rápido, sin red)
+
+    # Inicializar aplicación
     await application.initialize()
     print("✅ Aplicación inicializada")
-    
-    # Configurar webhook (con timeout corto)
+
+    # Configurar webhook
     render_url = os.getenv("RENDER_URL", "http://localhost:8000")
     webhook_url = f"{render_url}/webhook"
-    
+
     try:
         await application.bot.set_webhook(webhook_url)
         print(f"✅ Webhook configurado: {webhook_url}")
     except Exception as e:
         print(f"⚠️ Error configurando webhook: {e}")
-    
-    # Programar trabajos en segundo plano (no se ejecutan hasta que pase el tiempo)
+
+    # Programar trabajos en segundo plano
     try:
+        # Alertas de precio manuales: cada 15 minutos
         application.job_queue.run_repeating(check_alerts, interval=900, first=60)
+
+        # Señales técnicas automáticas: cada 4 horas
         application.job_queue.run_repeating(check_market_signals, interval=14400, first=300)
+
+        # Smart Buy (oportunidades de compra): cada 12 horas
         application.job_queue.run_repeating(check_smart_buy_signals, interval=43200, first=600)
+
+        # Resumen diario a las 21:00 CET (20:00 UTC en invierno / 19:00 UTC en verano)
+        # Ajusta la hora UTC según la época del año si lo necesitas
+        application.job_queue.run_daily(send_daily_summary, time=time(hour=20, minute=0))
+
         print("✅ Trabajos en segundo plano programados")
     except Exception as e:
         print(f"⚠️ Error programando trabajos: {e}")
-    
+
     print("🎉 Bot listo para recibir mensajes")
+
 
 if __name__ == "__main__":
     import uvicorn
