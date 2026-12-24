@@ -58,7 +58,7 @@ def get_etf_data(ticker):
     
     return None
 
-def get_news(ticker_key, ticker):
+def get_news(ticker):
     """Obtiene noticias del ETF."""
     try:
         data = yf.Ticker(ticker)
@@ -67,9 +67,8 @@ def get_news(ticker_key, ticker):
         if not news_list:
             return []
         
-        # Filtrar noticias relevantes (últimas 24 horas o más recientes)
         relevant_news = []
-        for news in news_list[:5]:  # Top 5 noticias
+        for news in news_list[:5]:
             title = news.get('title', '')
             publisher = news.get('publisher', '')
             link = news.get('link', '')
@@ -83,17 +82,12 @@ def get_news(ticker_key, ticker):
                     'date': datetime.fromtimestamp(pub_date).strftime('%d/%m %H:%M') if pub_date else ''
                 })
         
-        return relevant_news[:3]  # Máximo 3 noticias
+        return relevant_news[:3]
     except:
         return []
 
-async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
-    """Envía el resumen diario a todos los usuarios suscritos."""
-    from bot.handlers.smart_buy import subscribed_users
-    
-    if not subscribed_users:
-        return
-    
+def build_summary_message():
+    """Construye el mensaje de resumen diario."""
     mensaje = "📊 *RESUMEN DIARIO - ETFs*\n"
     mensaje += f"_{datetime.now().strftime('%d/%m/%Y %H:%M')}_\n\n"
     
@@ -101,10 +95,9 @@ async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
         ticker = etf_info["ticker_yf"]
         nombre = etf_info["nombre"]
         
-        mensaje += f"━━━━━━━━━━━━━━━━━━━━\n"
+        mensaje += "━━━━━━━━━━━━━━━━━━━━\n"
         mensaje += f"*{ticker_key}* - {nombre}\n\n"
         
-        # Datos del ETF
         data = get_etf_data(ticker)
         
         if data is None or data.empty:
@@ -125,11 +118,12 @@ async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
         mensaje += f"📊 RSI: {rsi:.0f}\n\n"
         
         # Noticias
-        news = get_news(ticker_key, ticker)
+        news = get_news(ticker)
         if news:
             mensaje += "📰 *Noticias recientes:*\n"
             for i, n in enumerate(news, 1):
-                mensaje += f"{i}. {n['title'][:80]}...\n"
+                titulo_corto = n['title'][:80] + "..." if len(n['title']) > 80 else n['title']
+                mensaje += f"{i}. {titulo_corto}\n"
                 mensaje += f"   🔗 [Leer más]({n['link']})\n"
             mensaje += "\n"
         else:
@@ -138,14 +132,38 @@ async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
     mensaje += "━━━━━━━━━━━━━━━━━━━━\n"
     mensaje += "⚠️ _Esto es análisis técnico, no consejo financiero._"
     
-    # Enviar a todos los usuarios suscritos
+    return mensaje
+
+async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
+    """Job automático: envía el resumen diario a usuarios con /smartbuy activado."""
+    from bot.handlers.smart_buy import subscribed_users
+    
+    if not subscribed_users:
+        return
+    
+    mensaje = build_summary_message()
+    
     for chat_id in list(subscribed_users):
         try:
-            await context.bot.send_message(chat_id=chat_id, text=mensaje, parse_mode="Markdown", disable_web_page_preview=True)
-        except Exception:
-            pass
+            await context.bot.send_message(
+                chat_id=chat_id, 
+                text=mensaje, 
+                parse_mode="Markdown", 
+                disable_web_page_preview=True
+            )
+        except Exception as e:
+            print(f"Error enviando resumen a {chat_id}: {e}")
 
 async def daily_summary_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Comando manual para solicitar el resumen diario."""
+    """Comando manual /resumen: envía el resumen directamente al usuario."""
+    chat_id = update.effective_chat.id
+    
     await update.message.reply_text("📊 Generando resumen diario...")
-    await send_daily_summary(context)
+    
+    mensaje = build_summary_message()
+    
+    await update.message.reply_text(
+        mensaje, 
+        parse_mode="Markdown", 
+        disable_web_page_preview=True
+    )
