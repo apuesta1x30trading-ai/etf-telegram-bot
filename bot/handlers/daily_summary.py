@@ -9,6 +9,11 @@ from config import ETFS
 
 EODHD_API_KEY = os.getenv("EODHD_API_KEY", "")
 
+THRESHOLDS = {
+    "EUNL": {"leve": -5, "interesante": -10, "fuerte": -15, "excepcional": -20},
+    "H4Z3": {"leve": -8, "interesante": -15, "fuerte": -20, "excepcional": -25}
+}
+
 def calculate_rsi(data, period=14):
     delta = data['Close'].diff()
     gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
@@ -23,8 +28,28 @@ def calculate_drawdown(data):
     drawdown = ((current_price - max_price) / max_price) * 100
     return float(drawdown)
 
+def get_opportunity_level(ticker_key, drawdown, rsi):
+    thresholds = THRESHOLDS.get(ticker_key, THRESHOLDS["EUNL"])
+    
+    if drawdown <= thresholds["excepcional"]:
+        level, emoji = "EXCEPCIONAL 🔴", "🔴"
+    elif drawdown <= thresholds["fuerte"]:
+        level, emoji = "FUERTE 🟠", "🟠"
+    elif drawdown <= thresholds["interesante"]:
+        level, emoji = "INTERESANTE 🟡", "🟡"
+    elif drawdown <= thresholds["leve"]:
+        level, emoji = "LEVE 🟢", "🟢"
+    else:
+        level, emoji = "NORMAL ⚪", "⚪"
+    
+    if rsi < 25 and "EXCEPCIONAL" not in level:
+        level, emoji = "EXCEPCIONAL 🔴", "🔴"
+    elif rsi < 30 and level not in ["EXCEPCIONAL 🔴", "FUERTE 🟠"]:
+        level, emoji = "FUERTE 🟠", "🟠"
+    
+    return level, emoji
+
 def get_etf_data(ticker):
-    """Obtiene datos de yfinance con fallback a EODHD."""
     try:
         data = yf.download(ticker, period="3mo", progress=False, timeout=15)
         if data is not None and not data.empty:
@@ -34,7 +59,6 @@ def get_etf_data(ticker):
     except:
         pass
     
-    # Fallback a EODHD
     if EODHD_API_KEY:
         clean_ticker = ticker.replace(".DE", "").replace(".L", "")
         symbols_to_try = [f"{clean_ticker}.XETRA", f"{clean_ticker}.L", clean_ticker]
@@ -59,7 +83,6 @@ def get_etf_data(ticker):
     return None
 
 def get_news(ticker):
-    """Obtiene noticias del ETF."""
     try:
         data = yf.Ticker(ticker)
         news_list = data.news
@@ -70,25 +93,17 @@ def get_news(ticker):
         relevant_news = []
         for news in news_list[:5]:
             title = news.get('title', '')
-            publisher = news.get('publisher', '')
             link = news.get('link', '')
-            pub_date = news.get('providerPublishTime', 0)
             
             if title and link:
-                relevant_news.append({
-                    'title': title,
-                    'publisher': publisher,
-                    'link': link,
-                    'date': datetime.fromtimestamp(pub_date).strftime('%d/%m %H:%M') if pub_date else ''
-                })
+                relevant_news.append({'title': title, 'link': link})
         
-        return relevant_news[:3]
+        return relevant_news[:2]
     except:
         return []
 
 def build_summary_message():
-    """Construye el mensaje de resumen diario."""
-    mensaje = "📊 *RESUMEN DIARIO - ETFs*\n"
+    mensaje = "📊 *RESUMEN DIARIO SMART BUY*\n"
     mensaje += f"_{datetime.now().strftime('%d/%m/%Y %H:%M')}_\n\n"
     
     for ticker_key, etf_info in ETFS.items():
@@ -109,33 +124,34 @@ def build_summary_message():
         daily_change = ((current_price - prev_close) / prev_close) * 100
         drawdown = calculate_drawdown(data)
         rsi = calculate_rsi(data)
+        level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
         
         emoji_change = "📈" if daily_change > 0 else "📉" if daily_change < 0 else "➖"
         
         mensaje += f"💰 Precio: {current_price:.2f} EUR\n"
-        mensaje += f"{emoji_change} Variación hoy: {daily_change:+.2f}%\n"
-        mensaje += f"📉 Drawdown 3M: {drawdown:.1f}%\n"
+        mensaje += f"{emoji_change} Hoy: {daily_change:+.2f}%\n"
+        mensaje += f"📉 Desde máx. 3M: {drawdown:.1f}%\n"
         mensaje += f"📊 RSI: {rsi:.0f}\n\n"
+        mensaje += f"🎯 Nivel: *{level}*\n\n"
         
-        # Noticias
         news = get_news(ticker)
         if news:
-            mensaje += "📰 *Noticias recientes:*\n"
+            mensaje += "📰 *Noticias:*\n"
             for i, n in enumerate(news, 1):
-                titulo_corto = n['title'][:80] + "..." if len(n['title']) > 80 else n['title']
+                titulo_corto = n['title'][:70] + "..." if len(n['title']) > 70 else n['title']
                 mensaje += f"{i}. {titulo_corto}\n"
-                mensaje += f"   🔗 [Leer más]({n['link']})\n"
+                mensaje += f"   🔗 [Leer]({n['link']})\n"
             mensaje += "\n"
         else:
             mensaje += "📰 Sin noticias destacadas\n\n"
     
     mensaje += "━━━━━━━━━━━━━━━━━━━━\n"
-    mensaje += "⚠️ _Esto es análisis técnico, no consejo financiero._"
+    mensaje += "⚠️ _Análisis técnico, no consejo financiero._"
     
     return mensaje
 
 async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
-    """Job automático: envía el resumen diario a usuarios con /smartbuy activado."""
+    """Job automático: envía resumen diario a usuarios con /smartbuy activado."""
     from bot.handlers.smart_buy import subscribed_users
     
     if not subscribed_users:
@@ -155,10 +171,8 @@ async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
             print(f"Error enviando resumen a {chat_id}: {e}")
 
 async def daily_summary_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Comando manual /resumen: envía el resumen directamente al usuario."""
-    chat_id = update.effective_chat.id
-    
-    await update.message.reply_text("📊 Generando resumen diario...")
+    """Comando manual /resumen."""
+    await update.message.reply_text("📊 Generando resumen...")
     
     mensaje = build_summary_message()
     
