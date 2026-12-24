@@ -4,20 +4,23 @@ from telegram.ext import ContextTypes, CommandHandler, CallbackQueryHandler
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = [
         [
-            InlineKeyboardButton("📊 Precios", callback_data="menu_precio"),
-            InlineKeyboardButton("📈 Histórico", callback_data="menu_historico"),
+        InlineKeyboardButton("📊 Precios", callback_data="menu_precio"),
+        InlineKeyboardButton("📈 Histórico", callback_data="menu_historico"),
         ],
         [
-            InlineKeyboardButton("💼 Cartera", callback_data="menu_portfolio"),
-            InlineKeyboardButton("🎯 Smart Buy", callback_data="menu_smartbuy"),
+        InlineKeyboardButton("💼 Cartera", callback_data="menu_portfolio"),
+        InlineKeyboardButton("🎯 Smart Buy", callback_data="menu_smartbuy"),
         ],
         [
-            InlineKeyboardButton("🔔 Señales", callback_data="menu_senales"),
-            InlineKeyboardButton("📰 Noticias", callback_data="menu_noticias"),
+        InlineKeyboardButton("🔔 Señales", callback_data="menu_senales"),
+        InlineKeyboardButton("📰 Noticias", callback_data="menu_noticias"),
         ],
         [
-            InlineKeyboardButton("📚 Conceptos", callback_data="menu_conceptos"),
-            InlineKeyboardButton("❓ Ayuda", callback_data="menu_ayuda"),
+        InlineKeyboardButton("📚 Conceptos", callback_data="menu_conceptos"),
+        InlineKeyboardButton("📋 Resumen Diario", callback_data="menu_resumen"),
+        ],
+        [
+        InlineKeyboardButton("❓ Ayuda", callback_data="menu_ayuda"),
         ],
     ]
     
@@ -135,6 +138,25 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ]
         await query.edit_message_text(
             "📰 *Noticias*\n\nSelecciona un ETF:",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+        return
+    
+    if data == "menu_resumen":
+        texto = (
+            "📋 *Resumen Diario Automático*\n\n"
+            "Todos los días a las 21:00 recibirás:\n"
+            "• Estado de EUNL y H4Z3\n"
+            "• Precio y variación del día\n"
+            "• Drawdown y RSI\n"
+            "• Noticias relevantes\n\n"
+            "Actívalo con /smartbuy\n"
+            "O solicítalo manualmente con /resumen"
+        )
+        keyboard = [[InlineKeyboardButton("🔙 Volver", callback_data="menu_principal")]]
+        await query.edit_message_text(
+            texto,
             parse_mode="Markdown",
             reply_markup=InlineKeyboardMarkup(keyboard)
         )
