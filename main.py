@@ -86,21 +86,17 @@ async def startup():
     try:
         # Alertas de precio manuales: cada 15 minutos
         application.job_queue.run_repeating(check_alerts, interval=900, first=60)
-
+        
         # Señales técnicas automáticas: cada 4 horas
         application.job_queue.run_repeating(check_market_signals, interval=14400, first=300)
-
-        # Smart Buy (oportunidades de compra): cada 12 horas
-        application.job_queue.run_repeating(check_smart_buy_signals, interval=43200, first=600)
-
-        # Resumen diario a las 21:00 CET (20:00 UTC en invierno / 19:00 UTC en verano)
-        # Ajusta la hora UTC según la época del año si lo necesitas
+        
+        # Resumen diario a las 21:00 CET (20:00 UTC)
         application.job_queue.run_daily(send_daily_summary, time=time(hour=20, minute=0))
-
+        
         print("✅ Trabajos en segundo plano programados")
     except Exception as e:
         print(f"⚠️ Error programando trabajos: {e}")
-
+    
     print("🎉 Bot listo para recibir mensajes")
 
 
