@@ -6,17 +6,14 @@ import time
 from telegram import Update
 from telegram.ext import ContextTypes, CommandHandler
 from config import ETFS
+from services.subscriptions import smartbuy_users, save_subscriptions, senales_users
 
-# Almacenamiento en memoria
-subscribed_users = set()
-last_alert_level = {}
+EODHD_API_KEY = os.getenv("EODHD_API_KEY", "")
 
 THRESHOLDS = {
     "EUNL": {"leve": -5, "interesante": -10, "fuerte": -15, "excepcional": -20},
     "H4Z3": {"leve": -8, "interesante": -15, "fuerte": -20, "excepcional": -25}
 }
-
-EODHD_API_KEY = os.getenv("EODHD_API_KEY", "")
 
 def calculate_rsi(data, period=14):
     delta = data['Close'].diff()
@@ -32,177 +29,195 @@ def calculate_drawdown(data):
     drawdown = ((current_price - max_price) / max_price) * 100
     return float(drawdown)
 
-def calculate_ma_deviation(data, period=50):
-    current_price = float(data['Close'].iloc[-1])
-    ma50 = float(data['Close'].rolling(window=period).mean().iloc[-1])
-    deviation = ((current_price - ma50) / ma50) * 100
-    return float(deviation)
-
 def get_opportunity_level(ticker_key, drawdown, rsi):
     thresholds = THRESHOLDS.get(ticker_key, THRESHOLDS["EUNL"])
     
     if drawdown <= thresholds["excepcional"]:
-        level, emoji = "excepcional", "🔴"
+        level, emoji = "EXCEPCIONAL 🔴", "🔴"
     elif drawdown <= thresholds["fuerte"]:
-        level, emoji = "fuerte", "🟠"
+        level, emoji = "FUERTE 🟠", "🟠"
     elif drawdown <= thresholds["interesante"]:
-        level, emoji = "interesante", "🟡"
+        level, emoji = "INTERESANTE 🟡", "🟡"
     elif drawdown <= thresholds["leve"]:
-        level, emoji = "leve", "🟢"
+        level, emoji = "LEVE 🟢", "🟢"
     else:
-        level, emoji = "normal", "⚪"
+        level, emoji = "NORMAL ⚪", "⚪"
     
-    if rsi < 25 and level != "excepcional":
-        level, emoji = "excepcional", "🔴"
-    elif rsi < 30 and level not in ["excepcional", "fuerte"]:
-        level, emoji = "fuerte", "🟠"
+    if rsi < 25 and "EXCEPCIONAL" not in level:
+        level, emoji = "EXCEPCIONAL 🔴", "🔴"
+    elif rsi < 30 and level not in ["EXCEPCIONAL 🔴", "FUERTE 🟠"]:
+        level, emoji = "FUERTE 🟠", "🟠"
     
     return level, emoji
 
-def get_etf_data_yfinance(ticker, max_retries=3):
-    """Intenta obtener datos de Yahoo Finance con múltiples reintentos."""
-    for attempt in range(max_retries):
-        try:
-            # Método 1: yf.download()
-            data = yf.download(ticker, period="3mo", progress=False, timeout=15)
-            if data is not None and not data.empty:
-                if isinstance(data.columns, pd.MultiIndex):
-                    data.columns = data.columns.get_level_values(0)
-                return data, "yfinance"
-            
-            # Método 2: Ticker().history()
-            if attempt == 0:
-                t = yf.Ticker(ticker)
-                data2 = t.history(period="3mo")
-                if data2 is not None and not data2.empty:
-                    return data2, "yfinance_ticker"
-            
-            if attempt < max_retries - 1:
-                time.sleep(3)
-        except Exception as e:
-            if attempt < max_retries - 1:
-                time.sleep(3)
-            else:
-                raise e
-    return None, None
-
-def get_etf_data_eodhd(ticker):
-    """Fallback: obtener datos de EOD Historical Data."""
-    if not EODHD_API_KEY:
-        return None
-    
+def get_etf_data(ticker):
     try:
-        # Probar diferentes formatos
-        symbols_to_try = [f"{ticker}.XETRA", f"{ticker}.L", ticker]
-        
-        for symbol in symbols_to_try:
-            url = f"https://eodhd.com/api/eod/{symbol}"
-            params = {
-                "api_token": EODHD_API_KEY,
-                "period": "d",
-                "fmt": "json"
-            }
-            
-            response = requests.get(url, params=params, timeout=15)
-            
-            if response.status_code == 200:
-                data = response.json()
-                if isinstance(data, list) and len(data) > 0:
-                    # Convertir a DataFrame
-                    df = pd.DataFrame(data)
-                    df['date'] = pd.to_datetime(df['date'])
-                    df.set_index('date', inplace=True)
-                    df = df.rename(columns={'close': 'Close', 'high': 'High', 'low': 'Low', 'open': 'Open'})
-                    return df, "eodhd"
-    except Exception:
+        data = yf.download(ticker, period="3mo", progress=False, timeout=15)
+        if data is not None and not data.empty:
+            if isinstance(data.columns, pd.MultiIndex):
+                data.columns = data.columns.get_level_values(0)
+            return data
+    except:
         pass
     
-    return None, None
-
-def get_etf_data(ticker):
-    """Obtiene datos intentando primero yfinance, luego EODHD."""
-    # Intentar yfinance
-    data, source = get_etf_data_yfinance(ticker)
-    if data is not None and not data.empty:
-        return data, source
+    if EODHD_API_KEY:
+        clean_ticker = ticker.replace(".DE", "").replace(".L", "")
+        symbols_to_try = [f"{clean_ticker}.XETRA", f"{clean_ticker}.L", clean_ticker]
+        
+        for symbol in symbols_to_try:
+            try:
+                url = f"https://eodhd.com/api/eod/{symbol}"
+                params = {"api_token": EODHD_API_KEY, "period": "d", "fmt": "json"}
+                response = requests.get(url, params=params, timeout=15)
+                
+                if response.status_code == 200:
+                    data_json = response.json()
+                    if isinstance(data_json, list) and len(data_json) > 0:
+                        df = pd.DataFrame(data_json)
+                        df['date'] = pd.to_datetime(df['date'])
+                        df.set_index('date', inplace=True)
+                        df = df.rename(columns={'close': 'Close', 'high': 'High', 'low': 'Low', 'open': 'Open'})
+                        return df
+            except:
+                pass
     
-    # Fallback a EODHD
-    # Limpiar ticker para EODHD
-    clean_ticker = ticker.replace(".DE", "").replace(".L", "")
-    data, source = get_etf_data_eodhd(clean_ticker)
-    if data is not None and not data.empty:
-        return data, source
-    
-    return None, None
+    return None
 
-async def smartbuy_cmd(update, context):
-    chat_id = update.effective_chat.id
-    if chat_id in subscribed_users:
-        subscribed_users.remove(chat_id)
-        await update.message.reply_text("🔕 *Alertas de compra inteligente DESACTIVADAS.*", parse_mode="Markdown")
-    else:
-        subscribed_users.add(chat_id)
-        await update.message.reply_text(
-            "🔔 *Alertas de compra inteligente ACTIVADAS.*\n\n"
-            "Te avisaré cada 12 horas cuando detecte:\n"
-            "• 🟢 Leve: -5% desde máximos\n"
-            "• 🟡 Interesante: -10%\n"
-            "• 🟠 Fuerte: -15%\n"
-            "• 🔴 Excepcional: -20%+\n\n"
-            "⚠️ _Solo un aviso por nivel hasta que el precio se recupere._",
-            parse_mode="Markdown"
-        )
+def get_news(ticker):
+    try:
+        data = yf.Ticker(ticker)
+        news_list = data.news
+        
+        if not news_list:
+            return []
+        
+        relevant_news = []
+        for news in news_list[:5]:
+            title = news.get('title', '')
+            link = news.get('link', '')
+            
+            if title and link:
+                relevant_news.append({'title': title, 'link': link})
+        
+        return relevant_news[:2]
+    except:
+        return []
 
-async def estado_cmd(update, context):
-    await update.message.reply_text("📊 Analizando oportunidades de compra...")
-    mensaje = "📊 *ESTADO DE OPORTUNIDADES*\n\n"
+def build_summary_message():
+    from datetime import datetime
     
-    for ticker_key, etf_info in ETFS.items():
-        ticker = etf_info["ticker_yf"]
-        try:
-            data, source = get_etf_data(ticker)
-            
-            if data is None or data.empty:
-                mensaje += f"❌ *{ticker_key}*: Sin datos\n"
-                mensaje += f"   _Ni Yahoo Finance ni EODHD pudieron obtener datos._\n\n"
-                continue
-            
-            current_price = float(data['Close'].iloc[-1])
-            drawdown = calculate_drawdown(data)
-            rsi = calculate_rsi(data)
-            ma_dev = calculate_ma_deviation(data)
-            level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
-            
-            descs = {
-                "normal": "Zona normal. Sigue tu DCA habitual.",
-                "leve": "Corrección leve. Mantén tu plan.",
-                "interesante": "El mercado está 'de oferta'. Considera un extra.",
-                "fuerte": "Sobreventa clara. Buen momento para reforzar.",
-                "excepcional": "¡Oportunidad excepcional! Pánico en el mercado."
-            }
-            
-            fuente = f"(fuente: {source})"
-            mensaje += f"{emoji} *{ticker_key}* {fuente}\n"
-            mensaje += f"   {drawdown:.1f}% desde máximos | RSI {rsi:.0f}\n"
-            mensaje += f"   Precio: {current_price:.2f} EUR | vs MA50: {ma_dev:.1f}%\n"
-            mensaje += f"   _{descs.get(level, '')}_\n\n"
-            time.sleep(1)
-        except Exception as e:
-            mensaje += f"❌ *{ticker_key}*: Error\n"
-            mensaje += f"   _{str(e)}_\n\n"
-    
-    await update.message.reply_text(mensaje, parse_mode="Markdown")
-
-async def check_smart_buy_signals(context):
-    if not subscribed_users:
-        return
+    mensaje = "📊 *RESUMEN DIARIO SMART BUY*\n"
+    mensaje += f"_{datetime.now().strftime('%d/%m/%Y %H:%M')}_\n\n"
     
     for ticker_key, etf_info in ETFS.items():
         ticker = etf_info["ticker_yf"]
         nombre = etf_info["nombre"]
+        
+        mensaje += "━━━━━━━━━━━━━━━━━━━━\n"
+        mensaje += f"*{ticker_key}* - {nombre}\n\n"
+        
+        data = get_etf_data(ticker)
+        
+        if data is None or data.empty:
+            mensaje += "⚠️ Sin datos disponibles\n\n"
+            continue
+        
+        current_price = float(data['Close'].iloc[-1])
+        prev_close = float(data['Close'].iloc[-2]) if len(data) > 1 else current_price
+        daily_change = ((current_price - prev_close) / prev_close) * 100
+        drawdown = calculate_drawdown(data)
+        rsi = calculate_rsi(data)
+        level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
+        
+        emoji_change = "📈" if daily_change > 0 else "📉" if daily_change < 0 else "➖"
+        
+        mensaje += f"💰 Precio: {current_price:.2f} EUR\n"
+        mensaje += f"{emoji_change} Hoy: {daily_change:+.2f}%\n"
+        mensaje += f"📉 Desde máx. 3M: {drawdown:.1f}%\n"
+        mensaje += f"📊 RSI: {rsi:.0f}\n\n"
+        mensaje += f"🎯 Nivel: *{level}*\n\n"
+        
+        news = get_news(ticker)
+        if news:
+            mensaje += "📰 *Noticias:*\n"
+            for i, n in enumerate(news, 1):
+                titulo_corto = n['title'][:70] + "..." if len(n['title']) > 70 else n['title']
+                mensaje += f"{i}. {titulo_corto}\n"
+                mensaje += f"   🔗 [Leer]({n['link']})\n"
+            mensaje += "\n"
+        else:
+            mensaje += "📰 Sin noticias destacadas\n\n"
+    
+    mensaje += "━━━━━━━━━━━━━━━━━━━━\n"
+    mensaje += "⚠️ _Análisis técnico, no consejo financiero._"
+    
+    return mensaje
+
+async def smartbuy_cmd(update, context):
+    chat_id = update.effective_chat.id
+    
+    if chat_id in smartbuy_users:
+        smartbuy_users.remove(chat_id)
+        save_subscriptions(smartbuy_users, senales_users)
+        await update.message.reply_text("🔕 *Alertas de compra inteligente DESACTIVADAS.*", parse_mode="Markdown")
+    else:
+        smartbuy_users.add(chat_id)
+        save_subscriptions(smartbuy_users, senales_users)
+        await update.message.reply_text(
+            "🔔 *Alertas de compra inteligente ACTIVADAS.*\n\n"
+            "Recibirás un resumen diario a las 21:00 con:\n"
+            "• Precio y variación de EUNL y H4Z3\n"
+            "• Drawdown desde máximos de 3 meses\n"
+            "• RSI y nivel de oportunidad\n"
+            "• Noticias relevantes\n\n"
+            "⚠️ _Análisis técnico, no consejo financiero._",
+            parse_mode="Markdown"
+        )
+
+async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
+    """Job automático: envía resumen diario a usuarios con /smartbuy activado."""
+    if not smartbuy_users:
+        return
+    
+    mensaje = build_summary_message()
+    
+    for chat_id in list(smartbuy_users):
         try:
-            data, source = get_etf_data(ticker)
+            await context.bot.send_message(
+                chat_id=chat_id, 
+                text=mensaje, 
+                parse_mode="Markdown", 
+                disable_web_page_preview=True
+            )
+        except Exception as e:
+            print(f"Error enviando resumen a {chat_id}: {e}")
+
+async def daily_summary_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Comando manual /resumen."""
+    await update.message.reply_text("📊 Generando resumen...")
+    
+    mensaje = build_summary_message()
+    
+    await update.message.reply_text(
+        mensaje, 
+        parse_mode="Markdown", 
+        disable_web_page_preview=True
+    )
+
+async def estado_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Comando manual /estado."""
+    await update.message.reply_text("📊 Analizando oportunidades...")
+    
+    mensaje = "📊 *ESTADO DE OPORTUNIDADES*\n\n"
+    
+    for ticker_key, etf_info in ETFS.items():
+        ticker = etf_info["ticker_yf"]
+        
+        try:
+            data = get_etf_data(ticker)
+            
             if data is None or data.empty:
+                mensaje += f"⚠️ *{ticker_key}*: Sin datos\n\n"
                 continue
             
             current_price = float(data['Close'].iloc[-1])
@@ -210,32 +225,11 @@ async def check_smart_buy_signals(context):
             rsi = calculate_rsi(data)
             level, emoji = get_opportunity_level(ticker_key, drawdown, rsi)
             
-            if level == "normal":
-                continue
-            
-            for chat_id in list(subscribed_users):
-                if chat_id not in last_alert_level:
-                    last_alert_level[chat_id] = {}
-                
-                last_level = last_alert_level[chat_id].get(ticker_key, "normal")
-                level_order = ["normal", "leve", "interesante", "fuerte", "excepcional"]
-                
-                if level_order.index(level) >= level_order.index(last_level):
-                    mensaje = (
-                        f"{emoji} *OPORTUNIDAD DE COMPRA: {ticker_key}*\n"
-                        f"_{nombre}_\n\n"
-                        f"💰 Precio actual: {current_price:.2f} EUR\n"
-                        f"📉 Caída desde máximos: {drawdown:.1f}%\n"
-                        f"📊 RSI: {rsi:.0f}\n"
-                        f"📡 Fuente: {source}\n\n"
-                        f"🎯 Nivel: *{level.upper()}*\n\n"
-                        "⚠️ _Análisis técnico, no consejo financiero._"
-                    )
-                    try:
-                        await context.bot.send_message(chat_id=chat_id, text=mensaje, parse_mode="Markdown")
-                        last_alert_level[chat_id][ticker_key] = level
-                    except Exception:
-                        pass
+            mensaje += f"{emoji} *{ticker_key}*: {drawdown:.1f}% desde máximos | RSI {rsi:.0f}\n"
+            mensaje += f"   Precio: {current_price:.2f} EUR\n"
+            mensaje += f"   Nivel: *{level}*\n\n"
             time.sleep(1)
-        except Exception:
-            pass
+        except Exception as e:
+            mensaje += f"❌ *{ticker_key}*: Error - {str(e)}\n\n"
+    
+    await update.message.reply_text(mensaje, parse_mode="Markdown")
