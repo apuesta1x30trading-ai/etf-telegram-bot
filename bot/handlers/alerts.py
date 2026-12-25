@@ -2,9 +2,7 @@ from telegram import Update
 from telegram.ext import ContextTypes, CommandHandler
 from config import ETFS
 import yfinance as yf
-
-# Almacenamiento en memoria (se reinicia con el bot)
-active_alerts = {}
+from services.subscriptions import active_alerts, save_alerts
 
 async def set_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if len(context.args) < 2:
@@ -30,8 +28,10 @@ async def set_alert(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "name": ETFS[ticker_key]["nombre"]
     }
     
+    save_alerts(active_alerts)
+    
     await update.message.reply_text(
-        f"✅ *Alerta configurada*\n\nTe avisaré cuando *{ticker_key}* alcance {target_price} EUR.\n⚠️ _Nota: Las alertas se borran si el bot se reinicia._",
+        f"✅ *Alerta configurada*\n\nTe avisaré cuando *{ticker_key}* alcance {target_price} EUR.\n⚠️ _Nota: Las alertas persisten entre reinicios._",
         parse_mode="Markdown"
     )
 
@@ -49,7 +49,6 @@ async def check_alerts(context: ContextTypes.DEFAULT_TYPE):
                 continue
 
             target = alert["target"]
-            # Disparar si el precio está dentro del 1% del objetivo o lo cruzó
             if abs(current_price - target) / target < 0.01 or \
                (current_price >= target and info.get('regularMarketPreviousClose', target) < target) or \
                (current_price <= target and info.get('regularMarketPreviousClose', target) > target):
@@ -59,6 +58,7 @@ async def check_alerts(context: ContextTypes.DEFAULT_TYPE):
                     text=f"🚨 *ALERTA DE PRECIO*\n\n{alert['ticker_key']} ha alcanzado tu objetivo de {target} EUR.\n💰 Precio actual: {current_price} EUR",
                     parse_mode="Markdown"
                 )
-                del active_alerts[chat_id] # Eliminar tras disparar
+                del active_alerts[chat_id]
+                save_alerts(active_alerts)
         except Exception:
-            pass # Ignorar errores silenciosamente en background
+            pass
