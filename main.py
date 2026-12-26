@@ -3,7 +3,7 @@ from datetime import time
 from fastapi import FastAPI, Request
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, JobQueue, CallbackQueryHandler
-
+from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, send_daily_summary, daily_summary_cmd, test_auto_cmd
 from config import TELEGRAM_TOKEN
 
 app = FastAPI()
@@ -38,6 +38,7 @@ application.add_handler(CommandHandler("senales", toggle_signals))
 application.add_handler(CommandHandler("smartbuy", smartbuy_cmd))
 application.add_handler(CommandHandler("estado", estado_cmd))
 application.add_handler(CommandHandler("resumen", daily_summary_cmd))
+application.add_handler(CommandHandler("testauto", test_auto_cmd))
 
 # Handler para los botones del menú inline
 application.add_handler(CallbackQueryHandler(menu_callback))
