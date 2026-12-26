@@ -233,3 +233,12 @@ async def estado_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             mensaje += f"❌ *{ticker_key}*: Error - {str(e)}\n\n"
     
     await update.message.reply_text(mensaje, parse_mode="Markdown")
+
+async def test_auto_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Simula el job automático para verificar que el sistema funciona."""
+    await update.message.reply_text("🧪 *Simulando envío automático...*\n\n_Espera unos segundos, estoy generando el resumen como si fueran las 21:00._", parse_mode="Markdown")
+    
+    # Llamamos a la misma función que usa el programador diario
+    await send_daily_summary(context)
+    
+    await update.message.reply_text("✅ *Simulación completada.*\n\n_Si te ha llegado el resumen arriba, el envío automático de mañana funcionará perfectamente._", parse_mode="Markdown")
