@@ -220,7 +220,7 @@ async def smartbuy_cmd(update, context):
         save_subscriptions(smartbuy_users, senales_users)
         await update.message.reply_text(
             "🔔 *Alertas de compra inteligente ACTIVADAS.*\n\n"
-            "Recibirás un resumen diario a las 21:00 CET con:\n"
+            "Recibirás un resumen diario a las 19:00 CET con:\n"
             "• Precio y variación de EUNL y H4Z3\n"
             "• Drawdown desde máximos de 3 meses\n"
             "• RSI y nivel de oportunidad\n"
@@ -280,7 +280,7 @@ async def test_auto_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Simula el envío automático para verificar que funciona."""
     await update.message.reply_text(
         "🧪 *Simulando envío automático...*\n\n"
-        "_Espera unos segundos, estoy generando el resumen como si fueran las 21:00._",
+        "_Espera unos segundos, estoy generando el resumen como si fueran las 19:00._",
         parse_mode="Markdown"
     )
     
@@ -305,14 +305,14 @@ async def myid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def check_daily_schedule(context: ContextTypes.DEFAULT_TYPE):
     """
     Se ejecuta cada 5 minutos. Envía el resumen si:
-    - Es la hora objetivo (20:00 UTC = 21:00 CET)
+    - Es la hora objetivo (18:00 UTC = 19:00 CET)
     - Y aún no se ha enviado hoy (controlado por daily_state.json)
     """
     now = datetime.now(timezone.utc)
-    target_hour = 16  # 20:00 UTC = 21:00 CET
+    target_hour = 18  # 18:00 UTC = 19:00 CET
     today_str = now.strftime("%Y-%m-%d")
 
-    # Solo actuar en la franja 20:00-20:59 UTC
+    # Solo actuar en la franja 18:00-18:59 UTC
     if now.hour != target_hour:
         return
 
