@@ -242,3 +242,73 @@ async def test_auto_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await send_daily_summary(context)
     
     await update.message.reply_text("✅ *Simulación completada.*\n\n_Si te ha llegado el resumen arriba, el envío automático de mañana funcionará perfectamente._", parse_mode="Markdown")
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+DAILY_STATE_FILE = Path(__file__).parent.parent.parent / "daily_state.json"
+
+def _load_daily_state():
+    if DAILY_STATE_FILE.exists():
+        try:
+            with open(DAILY_STATE_FILE, "r") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+def _save_daily_state(state):
+    try:
+        with open(DAILY_STATE_FILE, "w") as f:
+            json.dump(state, f)
+    except Exception as e:
+        print(f"Error guardando daily_state: {e}")
+
+async def check_daily_schedule(context: ContextTypes.DEFAULT_TYPE):
+    """Se ejecuta cada 5 min. Envía el resumen si es la hora y no se ha enviado hoy."""
+    # Hora objetivo: 20:00 UTC = 21:00 CET
+    now = datetime.now(timezone.utc)
+    target_hour = 20
+    today_str = now.strftime("%Y-%m-%d")
+
+    # Solo actuar si estamos en la franja 20:00-20:59 UTC
+    if now.hour != target_hour:
+        return
+
+    # Verificar si ya se envió hoy (persistente entre reinicios)
+    state = _load_daily_state()
+    if state.get("last_sent_date") == today_str:
+        return
+
+    # Construir destinatarios: JSON + variable de entorno
+    targets = set(smartbuy_users)
+    env_chat_id = os.getenv("SMARTBUY_CHAT_ID", "")
+    if env_chat_id:
+        try:
+            targets.add(int(env_chat_id))
+        except ValueError:
+            pass
+
+    if not targets:
+        print("⚠️ check_daily_schedule: sin destinatarios")
+        return
+
+    print(f"📤 check_daily_schedule: enviando a {len(targets)} destinatarios")
+    mensaje = build_summary_message()
+
+    for chat_id in list(targets):
+        try:
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text=mensaje,
+                parse_mode="Markdown",
+                disable_web_page_preview=True
+            )
+            print(f"✅ Resumen enviado a {chat_id}")
+        except Exception as e:
+            print(f"❌ Error enviando a {chat_id}: {e}")
+
+    # Marcar como enviado hoy
+    state["last_sent_date"] = today_str
+    _save_daily_state(state)
