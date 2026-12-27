@@ -29,6 +29,8 @@ from bot.handlers.smart_buy import (
     check_daily_schedule,
 )
 
+print(f"✅ check_daily_schedule importado: {check_daily_schedule}")
+
 # Registrar handlers de comandos
 application.add_handler(CommandHandler("start", start))
 application.add_handler(CommandHandler("help", help_cmd))
@@ -94,18 +96,23 @@ async def startup():
     try:
         # Alertas de precio manuales: cada 15 minutos
         application.job_queue.run_repeating(check_alerts, interval=900, first=60)
+        print("✅ Job alertas programado (cada 15 min)")
 
         # Señales técnicas automáticas: cada 4 horas
         application.job_queue.run_repeating(check_market_signals, interval=14400, first=300)
+        print("✅ Job señales programado (cada 4h)")
 
         # Resumen diario ROBUSTO: revisa cada 5 min si toca enviar
-        # (sobrevive a reinicios del contenedor en Render free tier)
-        application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
-        print("✅ Job diario programado (cada 5 min, dispara a las 18:00 UTC = 19:00 CET)")
+        print(f"📅 Programando check_daily_schedule: interval=300, first=10")
+        job = application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
+        print(f"✅ Job diario programado: {job}")
+        print(f"✅ Job diario programado (cada 5 min, dispara a las 18:00 UTC = 19:00 CET)")
 
         print("✅ Trabajos en segundo plano programados")
     except Exception as e:
         print(f"⚠️ Error programando trabajos: {e}")
+        import traceback
+        traceback.print_exc()
 
     print("🎉 Bot listo para recibir mensajes")
 
