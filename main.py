@@ -101,7 +101,7 @@ async def startup():
         # Resumen diario ROBUSTO: revisa cada 5 min si toca enviar
         # (sobrevive a reinicios del contenedor en Render free tier)
         application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
-        print("✅ Job diario programado (cada 5 min, dispara a las 20:00 UTC)")
+        print("✅ Job diario programado (cada 5 min, dispara a las 18:00 UTC = 19:00 CET)")
 
         print("✅ Trabajos en segundo plano programados")
     except Exception as e:
