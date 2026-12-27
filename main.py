@@ -1,4 +1,6 @@
 import os
+import asyncio
+import traceback
 from fastapi import FastAPI, Request
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, JobQueue, CallbackQueryHandler
@@ -68,25 +70,41 @@ async def webhook(request: Request):
     return {"status": "ok"}
 
 
+@app.get("/")
+@app.head("/")
+async def health():
+    return {"status": "ok", "message": "ETF Bot is running"}
+
+
 @app.get("/cron/daily")
 async def cron_daily():
-    """Endpoint para cron job externo."""
+    """Endpoint para cron job externo (UptimeRobot/cron-job.org)."""
     print("🔔 cron/daily: recibido")
     
-    from bot.handlers.smart_buy import check_daily_schedule
+    try:
+        from bot.handlers.smart_buy import check_daily_schedule
+        
+        # Crear un contexto falso para ejecutar el job
+        class FakeContext:
+            def __init__(self, bot):
+                self.bot = bot
+                self.job_queue = None  # No necesitamos job_queue aquí
+        
+        context = FakeContext(application.bot)
+        
+        print(f"📤 cron/daily: ejecutando check_daily_schedule...")
+        
+        # Ejecutar el job directamente (no con create_task, que puede perderse)
+        await check_daily_schedule(context)
+        
+        print(f"✅ cron/daily: check_daily_schedule completado")
+        
+        return {"status": "ok", "message": "Daily schedule executed"}
     
-    # Crear un contexto falso para ejecutar el job
-    class FakeContext:
-        def __init__(self, bot):
-            self.bot = bot
-    
-    context = FakeContext(application.bot)
-    
-    # Ejecutar el job
-    import asyncio
-    asyncio.create_task(check_daily_schedule(context))
-    
-    return {"status": "ok", "message": "Daily schedule triggered"}
+    except Exception as e:
+        print(f"❌ cron/daily: ERROR - {e}")
+        traceback.print_exc()
+        return {"status": "error", "message": str(e)}
 
 
 @app.on_event("startup")
@@ -107,7 +125,7 @@ async def startup():
     except Exception as e:
         print(f"⚠️ Error configurando webhook: {e}")
 
-    # Programar trabajos en segundo plano
+    # Programar trabajos en segundo plano (solo los que NO dependen del cron externo)
     try:
         # Alertas de precio manuales: cada 15 minutos
         application.job_queue.run_repeating(check_alerts, interval=900, first=60)
@@ -117,16 +135,13 @@ async def startup():
         application.job_queue.run_repeating(check_market_signals, interval=14400, first=300)
         print("✅ Job señales programado (cada 4h)")
 
-        # Resumen diario ROBUSTO: revisa cada 5 min si toca enviar
-        print(f"📅 Programando check_daily_schedule: interval=300, first=10")
-        # job = application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
-        print(f"✅ Job diario programado: {job}")
-        print(f"✅ Job diario programado (cada 5 min, dispara a las 18:00 UTC = 19:00 CET)")
+        # NOTA: check_daily_schedule se ejecuta vía /cron/daily (endpoint HTTP)
+        # No usamos job_queue.run_repeating porque Render free tier reinicia el contenedor
+        print("📅 Job diario: ejecutado vía /cron/daily (cron externo)")
 
         print("✅ Trabajos en segundo plano programados")
     except Exception as e:
         print(f"⚠️ Error programando trabajos: {e}")
-        import traceback
         traceback.print_exc()
 
     print("🎉 Bot listo para recibir mensajes")
