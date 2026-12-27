@@ -1,9 +1,8 @@
 import os
-from datetime import time
 from fastapi import FastAPI, Request
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, JobQueue, CallbackQueryHandler
-from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, send_daily_summary, daily_summary_cmd, test_auto_cmd, check_daily_schedule 
+
 from config import TELEGRAM_TOKEN
 
 app = FastAPI()
@@ -20,7 +19,15 @@ from bot.handlers.history import historico_cmd
 from bot.handlers.portfolio import portfolio_cmd, add_asset, clear_portfolio
 from bot.handlers.news import noticias_cmd
 from bot.handlers.signals import toggle_signals, check_market_signals
-# from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, send_daily_summary, daily_summary_cmd
+from bot.handlers.smart_buy import (
+    smartbuy_cmd,
+    estado_cmd,
+    send_daily_summary,
+    daily_summary_cmd,
+    test_auto_cmd,
+    myid_cmd,
+    check_daily_schedule,
+)
 
 # Registrar handlers de comandos
 application.add_handler(CommandHandler("start", start))
@@ -39,6 +46,7 @@ application.add_handler(CommandHandler("smartbuy", smartbuy_cmd))
 application.add_handler(CommandHandler("estado", estado_cmd))
 application.add_handler(CommandHandler("resumen", daily_summary_cmd))
 application.add_handler(CommandHandler("testauto", test_auto_cmd))
+application.add_handler(CommandHandler("myid", myid_cmd))
 
 # Handler para los botones del menú inline
 application.add_handler(CallbackQueryHandler(menu_callback))
@@ -90,8 +98,10 @@ async def startup():
         # Señales técnicas automáticas: cada 4 horas
         application.job_queue.run_repeating(check_market_signals, interval=14400, first=300)
 
-        # Resumen diario: revisa cada 5 min si toca enviar (robusto ante reinicios)
+        # Resumen diario ROBUSTO: revisa cada 5 min si toca enviar
+        # (sobrevive a reinicios del contenedor en Render free tier)
         application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
+        print("✅ Job diario programado (cada 5 min, dispara a las 20:00 UTC)")
 
         print("✅ Trabajos en segundo plano programados")
     except Exception as e:
