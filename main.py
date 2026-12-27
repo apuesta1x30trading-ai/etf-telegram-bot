@@ -68,10 +68,25 @@ async def webhook(request: Request):
     return {"status": "ok"}
 
 
-@app.get("/")
-@app.head("/")
-async def health():
-    return {"status": "ok", "message": "ETF Bot is running"}
+@app.get("/cron/daily")
+async def cron_daily():
+    """Endpoint para cron job externo."""
+    print("🔔 cron/daily: recibido")
+    
+    from bot.handlers.smart_buy import check_daily_schedule
+    
+    # Crear un contexto falso para ejecutar el job
+    class FakeContext:
+        def __init__(self, bot):
+            self.bot = bot
+    
+    context = FakeContext(application.bot)
+    
+    # Ejecutar el job
+    import asyncio
+    asyncio.create_task(check_daily_schedule(context))
+    
+    return {"status": "ok", "message": "Daily schedule triggered"}
 
 
 @app.on_event("startup")
@@ -104,7 +119,7 @@ async def startup():
 
         # Resumen diario ROBUSTO: revisa cada 5 min si toca enviar
         print(f"📅 Programando check_daily_schedule: interval=300, first=10")
-        job = application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
+        # job = application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
         print(f"✅ Job diario programado: {job}")
         print(f"✅ Job diario programado (cada 5 min, dispara a las 18:00 UTC = 19:00 CET)")
 
