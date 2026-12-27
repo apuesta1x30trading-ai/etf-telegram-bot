@@ -187,6 +187,8 @@ async def _send_to_targets(context, mensaje):
         except ValueError:
             pass
 
+    print(f"📤 _send_to_targets: targets={targets}, smartbuy_users={smartbuy_users}, env={env_chat_id}")
+
     if not targets:
         print("⚠️ _send_to_targets: sin destinatarios")
         return 0
@@ -231,6 +233,7 @@ async def smartbuy_cmd(update, context):
 
 async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
     """Versión directa (para /testauto)."""
+    print("🧪 send_daily_summary: llamado manualmente")
     mensaje = build_summary_message()
     await _send_to_targets(context, mensaje)
 
@@ -304,26 +307,28 @@ async def myid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
 # --- Job robusto: se ejecuta cada 5 min y decide si toca enviar ---
 async def check_daily_schedule(context: ContextTypes.DEFAULT_TYPE):
     """
-    Se ejecuta cada 5 minutos. Envía el resumen si:
-    - Es la hora objetivo (18:00 UTC = 19:00 CET)
-    - Y aún no se ha enviado hoy (controlado por daily_state.json)
+    Job robusto: se ejecuta cada 5 min. Envía si es la hora y no se ha enviado hoy.
     """
     now = datetime.now(timezone.utc)
     target_hour = 18  # 18:00 UTC = 19:00 CET
     today_str = now.strftime("%Y-%m-%d")
 
-    # Solo actuar en la franja 18:00-18:59 UTC
+    # TRAZA: siempre imprime que el job se ejecutó
+    print(f"⏱️ check_daily_schedule EJECUTADO: now_utc={now.strftime('%H:%M')}, target={target_hour}, smartbuy_users={len(smartbuy_users)}, env={os.getenv('SMARTBUY_CHAT_ID','NO')}")
+
     if now.hour != target_hour:
+        print(f"⏭️ check_daily_schedule: hora {now.hour} != {target_hour}, salto")
         return
 
-    # Evitar duplicados (persistente entre reinicios)
     state = _load_daily_state()
     if state.get("last_sent_date") == today_str:
+        print(f"⏭️ check_daily_schedule: ya enviado hoy ({today_str}), salto")
         return
 
-    print(f"📤 check_daily_schedule: hora={now.hour}:{now.minute:02d}, fecha={today_str}, preparando envío")
+    print(f"📤 check_daily_schedule: hora OK, preparando envío")
     mensaje = build_summary_message()
     enviados = await _send_to_targets(context, mensaje)
+    print(f"📊 Resultado envío: {enviados} mensajes enviados")
 
     if enviados > 0:
         state["last_sent_date"] = today_str
