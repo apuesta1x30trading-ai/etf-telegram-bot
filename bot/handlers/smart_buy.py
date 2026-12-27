@@ -310,7 +310,7 @@ async def check_daily_schedule(context: ContextTypes.DEFAULT_TYPE):
     Job robusto: se ejecuta cada 5 min. Envía si es la hora y no se ha enviado hoy.
     """
     now = datetime.now(timezone.utc)
-    target_hour = 18  # 18:00 UTC = 19:00 CET
+    target_hour = 20  # 20:00 UTC = 21:00 CET
     today_str = now.strftime("%Y-%m-%d")
 
     # TRAZA: siempre imprime que el job se ejecutó
