@@ -309,7 +309,7 @@ async def check_daily_schedule(context: ContextTypes.DEFAULT_TYPE):
     - Y aún no se ha enviado hoy (controlado por daily_state.json)
     """
     now = datetime.now(timezone.utc)
-    target_hour = 20  # 20:00 UTC = 21:00 CET
+    target_hour = 8  # 20:00 UTC = 21:00 CET
     today_str = now.strftime("%Y-%m-%d")
 
     # Solo actuar en la franja 20:00-20:59 UTC
