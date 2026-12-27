@@ -3,6 +3,9 @@ import pandas as pd
 import requests
 import os
 import time
+import json
+from datetime import datetime, timezone
+from pathlib import Path
 from telegram import Update
 from telegram.ext import ContextTypes, CommandHandler
 from config import ETFS
@@ -15,6 +18,26 @@ THRESHOLDS = {
     "H4Z3": {"leve": -8, "interesante": -15, "fuerte": -20, "excepcional": -25}
 }
 
+# --- Helpers para persistencia del estado diario ---
+DAILY_STATE_FILE = Path(__file__).parent.parent.parent / "daily_state.json"
+
+def _load_daily_state():
+    if DAILY_STATE_FILE.exists():
+        try:
+            with open(DAILY_STATE_FILE, "r") as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+def _save_daily_state(state):
+    try:
+        with open(DAILY_STATE_FILE, "w") as f:
+            json.dump(state, f)
+    except Exception as e:
+        print(f"Error guardando daily_state: {e}")
+
+# --- Cálculos técnicos ---
 def calculate_rsi(data, period=14):
     delta = data['Close'].diff()
     gain = (delta.where(delta > 0, 0)).rolling(window=period).mean()
@@ -50,6 +73,7 @@ def get_opportunity_level(ticker_key, drawdown, rsi):
     
     return level, emoji
 
+# --- Obtención de datos ---
 def get_etf_data(ticker):
     try:
         data = yf.download(ticker, period="3mo", progress=False, timeout=15)
@@ -103,9 +127,8 @@ def get_news(ticker):
     except:
         return []
 
+# --- Construcción del mensaje ---
 def build_summary_message():
-    from datetime import datetime
-    
     mensaje = "📊 *RESUMEN DIARIO SMART BUY*\n"
     mensaje += f"_{datetime.now().strftime('%d/%m/%Y %H:%M')}_\n\n"
     
@@ -153,6 +176,38 @@ def build_summary_message():
     
     return mensaje
 
+# --- Función de envío (reutilizada) ---
+async def _send_to_targets(context, mensaje):
+    """Envía el mensaje a todos los destinatarios configurados."""
+    targets = set(smartbuy_users)
+    env_chat_id = os.getenv("SMARTBUY_CHAT_ID", "")
+    if env_chat_id:
+        try:
+            targets.add(int(env_chat_id))
+        except ValueError:
+            pass
+
+    if not targets:
+        print("⚠️ _send_to_targets: sin destinatarios")
+        return 0
+
+    print(f"📤 Enviando a {len(targets)} destinatarios")
+    enviados = 0
+    for chat_id in list(targets):
+        try:
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text=mensaje,
+                parse_mode="Markdown",
+                disable_web_page_preview=True
+            )
+            print(f"✅ Enviado a {chat_id}")
+            enviados += 1
+        except Exception as e:
+            print(f"❌ Error enviando a {chat_id}: {e}")
+    return enviados
+
+# --- Comandos ---
 async def smartbuy_cmd(update, context):
     chat_id = update.effective_chat.id
     
@@ -165,7 +220,7 @@ async def smartbuy_cmd(update, context):
         save_subscriptions(smartbuy_users, senales_users)
         await update.message.reply_text(
             "🔔 *Alertas de compra inteligente ACTIVADAS.*\n\n"
-            "Recibirás un resumen diario a las 21:00 con:\n"
+            "Recibirás un resumen diario a las 21:00 CET con:\n"
             "• Precio y variación de EUNL y H4Z3\n"
             "• Drawdown desde máximos de 3 meses\n"
             "• RSI y nivel de oportunidad\n"
@@ -175,22 +230,9 @@ async def smartbuy_cmd(update, context):
         )
 
 async def send_daily_summary(context: ContextTypes.DEFAULT_TYPE):
-    """Job automático: envía resumen diario a usuarios con /smartbuy activado."""
-    if not smartbuy_users:
-        return
-    
+    """Versión directa (para /testauto)."""
     mensaje = build_summary_message()
-    
-    for chat_id in list(smartbuy_users):
-        try:
-            await context.bot.send_message(
-                chat_id=chat_id, 
-                text=mensaje, 
-                parse_mode="Markdown", 
-                disable_web_page_preview=True
-            )
-        except Exception as e:
-            print(f"Error enviando resumen a {chat_id}: {e}")
+    await _send_to_targets(context, mensaje)
 
 async def daily_summary_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Comando manual /resumen."""
@@ -235,80 +277,55 @@ async def estado_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(mensaje, parse_mode="Markdown")
 
 async def test_auto_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Simula el job automático para verificar que el sistema funciona."""
-    await update.message.reply_text("🧪 *Simulando envío automático...*\n\n_Espera unos segundos, estoy generando el resumen como si fueran las 21:00._", parse_mode="Markdown")
+    """Simula el envío automático para verificar que funciona."""
+    await update.message.reply_text(
+        "🧪 *Simulando envío automático...*\n\n"
+        "_Espera unos segundos, estoy generando el resumen como si fueran las 21:00._",
+        parse_mode="Markdown"
+    )
     
-    # Llamamos a la misma función que usa el programador diario
     await send_daily_summary(context)
     
-    await update.message.reply_text("✅ *Simulación completada.*\n\n_Si te ha llegado el resumen arriba, el envío automático de mañana funcionará perfectamente._", parse_mode="Markdown")
+    await update.message.reply_text(
+        "✅ *Simulación completada.*\n\n"
+        "_Si te ha llegado el resumen arriba, el envío automático funcionará perfectamente._",
+        parse_mode="Markdown"
+    )
 
-import json
-from datetime import datetime, timezone
-from pathlib import Path
+async def myid_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Muestra el chat_id para configurar SMARTBUY_CHAT_ID en Render."""
+    chat_id = update.effective_chat.id
+    await update.message.reply_text(
+        f"🔑 *Tu chat_id es:* `{chat_id}`\n\n"
+        f"Guárdalo. Puedes usarlo como variable de entorno `SMARTBUY_CHAT_ID` en Render para que tu suscripción sobreviva a los deploys.",
+        parse_mode="Markdown"
+    )
 
-DAILY_STATE_FILE = Path(__file__).parent.parent.parent / "daily_state.json"
-
-def _load_daily_state():
-    if DAILY_STATE_FILE.exists():
-        try:
-            with open(DAILY_STATE_FILE, "r") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {}
-
-def _save_daily_state(state):
-    try:
-        with open(DAILY_STATE_FILE, "w") as f:
-            json.dump(state, f)
-    except Exception as e:
-        print(f"Error guardando daily_state: {e}")
-
+# --- Job robusto: se ejecuta cada 5 min y decide si toca enviar ---
 async def check_daily_schedule(context: ContextTypes.DEFAULT_TYPE):
-    """Se ejecuta cada 5 min. Envía el resumen si es la hora y no se ha enviado hoy."""
-    # Hora objetivo: 20:00 UTC = 21:00 CET
+    """
+    Se ejecuta cada 5 minutos. Envía el resumen si:
+    - Es la hora objetivo (20:00 UTC = 21:00 CET)
+    - Y aún no se ha enviado hoy (controlado por daily_state.json)
+    """
     now = datetime.now(timezone.utc)
-    target_hour = 20
+    target_hour = 20  # 20:00 UTC = 21:00 CET
     today_str = now.strftime("%Y-%m-%d")
 
-    # Solo actuar si estamos en la franja 20:00-20:59 UTC
+    # Solo actuar en la franja 20:00-20:59 UTC
     if now.hour != target_hour:
         return
 
-    # Verificar si ya se envió hoy (persistente entre reinicios)
+    # Evitar duplicados (persistente entre reinicios)
     state = _load_daily_state()
     if state.get("last_sent_date") == today_str:
         return
 
-    # Construir destinatarios: JSON + variable de entorno
-    targets = set(smartbuy_users)
-    env_chat_id = os.getenv("SMARTBUY_CHAT_ID", "")
-    if env_chat_id:
-        try:
-            targets.add(int(env_chat_id))
-        except ValueError:
-            pass
-
-    if not targets:
-        print("⚠️ check_daily_schedule: sin destinatarios")
-        return
-
-    print(f"📤 check_daily_schedule: enviando a {len(targets)} destinatarios")
+    print(f"📤 check_daily_schedule: hora={now.hour}:{now.minute:02d}, fecha={today_str}, preparando envío")
     mensaje = build_summary_message()
+    enviados = await _send_to_targets(context, mensaje)
 
-    for chat_id in list(targets):
-        try:
-            await context.bot.send_message(
-                chat_id=chat_id,
-                text=mensaje,
-                parse_mode="Markdown",
-                disable_web_page_preview=True
-            )
-            print(f"✅ Resumen enviado a {chat_id}")
-        except Exception as e:
-            print(f"❌ Error enviando a {chat_id}: {e}")
-
-    # Marcar como enviado hoy
-    state["last_sent_date"] = today_str
-    _save_daily_state(state)
+    if enviados > 0:
+        state["last_sent_date"] = today_str
+        _save_daily_state(state)
+        print(f"✅ daily_state actualizado: {today_str}")
