@@ -3,7 +3,7 @@ from datetime import time
 from fastapi import FastAPI, Request
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, JobQueue, CallbackQueryHandler
-from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, send_daily_summary, daily_summary_cmd, test_auto_cmd
+from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, send_daily_summary, daily_summary_cmd, test_auto_cmd, check_daily_schedule 
 from config import TELEGRAM_TOKEN
 
 app = FastAPI()
@@ -20,7 +20,7 @@ from bot.handlers.history import historico_cmd
 from bot.handlers.portfolio import portfolio_cmd, add_asset, clear_portfolio
 from bot.handlers.news import noticias_cmd
 from bot.handlers.signals import toggle_signals, check_market_signals
-from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, send_daily_summary, daily_summary_cmd
+# from bot.handlers.smart_buy import smartbuy_cmd, estado_cmd, send_daily_summary, daily_summary_cmd
 
 # Registrar handlers de comandos
 application.add_handler(CommandHandler("start", start))
@@ -90,8 +90,8 @@ async def startup():
         # Señales técnicas automáticas: cada 4 horas
         application.job_queue.run_repeating(check_market_signals, interval=14400, first=300)
 
-        # Resumen diario a las 21:00 CET (20:00 UTC)
-        application.job_queue.run_daily(send_daily_summary, time=time(hour=20, minute=0))
+        # Resumen diario: revisa cada 5 min si toca enviar (robusto ante reinicios)
+        application.job_queue.run_repeating(check_daily_schedule, interval=300, first=10)
 
         print("✅ Trabajos en segundo plano programados")
     except Exception as e:
